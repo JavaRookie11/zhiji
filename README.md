@@ -614,8 +614,8 @@ Celery 5.7 / kombu 5.7 的队列绑定脚本用了 `ZADD ... GT`，**Redis 必�
 
 - 业务同学英文弱，业务层局部变量/内部函数统一用拼音；接口、数据库、JSON、框架符号保持英文，避免破坏契约。
 - 规范与术语表见 [docs/团队命名规范.md](docs/团队命名规范.md)。
-- 已完成：`credits/pricing.py`（7 passed）、`billing/service.py`（M2 E2E 23/23）、`tasks/service.py`（M3 36/36、M4 12/12）、`redraw/service.py`（M5 E2E 12/12）；变量统一 PascalCase 拼音，公开参数/数据库/JSON 字段未动。
-- 迁移方式：一次一个模块，只改局部变量/内部函数，跑相关测试；不搞全仓库正则替换。下一步 `drama/service.py` → `canvas/service.py` → 前端页面。
+- 已完成：`credits/pricing.py`（7 passed）、`billing/service.py`（M2 E2E 23/23）、`tasks/service.py`（M3 36/36、M4 12/12）、`redraw/service.py`（M5 E2E 12/12）、`drama/service.py`（M4 E2E 12/12）；变量统一 PascalCase 拼音，公开参数/数据库/JSON 字段未动。
+- 迁移方式：一次一个模块，只改局部变量/内部函数，跑相关测试；不搞全仓库正则替换。下一步 `canvas/service.py` → 前端页面 → 后台页面。
 
 ## 软著申请（2026 新规，暂缓）
 

@@ -1,10 +1,9 @@
-"""一键成片（M4）：项目 / 剧本解析 / 资产 / 分镜 / 镜头生成 / 时间线 / 导出。
+"""一键成片：从剧本站到分镜、镜头视频、时间线和最终导出。
 
-本版是「可跑通的同步编排」：
-- 剧本解析 → 分集 / 分场 / 分镜（确定性切分，不依赖真实 LLM）
-- 镜头生成走统一任务系统（mock 网关返回视频），成功后自动写回镜头版本
-- 时间线按镜头顺序组装，导出用 ffmpeg concat
-完整的 Celery DAG / 审阅卡点 / 单点重试留在后续迭代，接口形状已按方案预留。
+这条线把“剧本”拆成可执行镜头：先按“第 N 集”分集，再把每集文本切成句子/场景/镜头；
+每个镜头可以单独生成视频，最后按镜头顺序拼成时间线，导出用 ffmpeg concat。
+当前解析是确定性切分、模型走 mock，是为了先把项目/剧集/镜头/版本/时间线的数据关系跑通；
+真实 LLM 和视频模型接进来时，只换解析与生成实现，表结构不用动。
 """
 
 from __future__ import annotations
@@ -97,25 +96,25 @@ def project_to_dict(p: DramaProject, *, counts: dict[str, int] | None = None) ->
 
 
 def get_project(db: Session, user: User, project_id: int) -> DramaProject:
-    project = db.execute(
+    ZhuanJuXiangMu = db.execute(
         select(DramaProject).where(
             DramaProject.id == project_id,
             DramaProject.user_id == user.id,
             DramaProject.is_deleted == 0,
         )
     ).scalar_one_or_none()
-    if project is None:
+    if ZhuanJuXiangMu is None:
         raise not_found("项目不存在")
-    return project
+    return ZhuanJuXiangMu
 
 
 def _project_counts(db: Session, project_id: int) -> dict[str, int]:
-    episodes = db.execute(
+    JuJiLieBiao = db.execute(
         select(func.count()).select_from(DramaEpisode).where(
             DramaEpisode.project_id == project_id, DramaEpisode.is_deleted == 0
         )
     ).scalar_one()
-    shots = db.execute(
+    JingTouLieBiao = db.execute(
         select(func.count()).select_from(DramaShot).where(DramaShot.project_id == project_id)
     ).scalar_one()
     done_shots = db.execute(
@@ -129,8 +128,8 @@ def _project_counts(db: Session, project_id: int) -> dict[str, int]:
         )
     ).scalar_one()
     return {
-        "episode_count": int(episodes),
-        "shot_count": int(shots),
+        "episode_count": int(JuJiLieBiao),
+        "shot_count": int(JingTouLieBiao),
         "done_shot_count": int(done_shots),
         "export_count": int(exports),
     }
@@ -164,80 +163,80 @@ def list_projects(
     }
 
 
-def create_project(db: Session, user: User, body: dict[str, Any]) -> DramaProject:
-    name = str(body.get("name") or "").strip()
+def create_project(db: Session, user: User, QingQiuTi: dict[str, Any]) -> DramaProject:
+    name = str(QingQiuTi.get("name") or "").strip()
     if not (1 <= len(name) <= 40):
         raise param_error("项目名称需为 1–40 字")
-    style = str(body.get("style") or "realistic")
+    style = str(QingQiuTi.get("style") or "realistic")
     if style not in STYLES:
         raise param_error("项目风格不合法")
-    aspect = str(body.get("aspect_ratio") or "9:16")
-    if aspect not in ASPECTS:
+    HuaMianBiLi = str(QingQiuTi.get("aspect_ratio") or "9:16")
+    if HuaMianBiLi not in ASPECTS:
         raise param_error("画面比例只能是 9:16 或 16:9")
-    duration_mode = str(body.get("duration_mode") or "auto")
+    duration_mode = str(QingQiuTi.get("duration_mode") or "auto")
     if duration_mode not in DURATION_MODES:
         raise param_error("时长控制方式不合法")
-    now = _now()
-    project = DramaProject(
+    DangQianShiJian = _now()
+    ZhuanJuXiangMu = DramaProject(
         space_id=0,
         user_id=user.id,
         name=name,
         style=style,
-        aspect_ratio=aspect,
+        aspect_ratio=HuaMianBiLi,
         duration_mode=duration_mode,
-        duration_value=int(body["duration_value"]) if body.get("duration_value") else None,
-        max_shot_seconds=max(1, min(30, int(body.get("max_shot_seconds") or 30))),
-        default_video_model_id=body.get("default_video_model_id"),
-        default_resolution=str(body.get("default_resolution") or "720P"),
-        script_source=str(body.get("script_source") or "upload"),
-        episode_range=body.get("episode_range"),
-        world_name=body.get("world_name"),
-        world_desc=body.get("world_desc"),
-        style_ref=body.get("style_ref"),
+        duration_value=int(QingQiuTi["duration_value"]) if QingQiuTi.get("duration_value") else None,
+        max_shot_seconds=max(1, min(30, int(QingQiuTi.get("max_shot_seconds") or 30))),
+        default_video_model_id=QingQiuTi.get("default_video_model_id"),
+        default_resolution=str(QingQiuTi.get("default_resolution") or "720P"),
+        script_source=str(QingQiuTi.get("script_source") or "upload"),
+        episode_range=QingQiuTi.get("episode_range"),
+        world_name=QingQiuTi.get("world_name"),
+        world_desc=QingQiuTi.get("world_desc"),
+        style_ref=QingQiuTi.get("style_ref"),
         status="draft",
         is_deleted=0,
-        created_at=now,
-        updated_at=now,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
-    db.add(project)
+    db.add(ZhuanJuXiangMu)
     db.commit()
-    db.refresh(project)
-    return project
+    db.refresh(ZhuanJuXiangMu)
+    return ZhuanJuXiangMu
 
 
-def patch_project(db: Session, user: User, project_id: int, body: dict[str, Any]) -> DramaProject:
-    project = get_project(db, user, project_id)
+def patch_project(db: Session, user: User, project_id: int, QingQiuTi: dict[str, Any]) -> DramaProject:
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     for key in ("name", "world_name", "world_desc", "style_ref", "cover_url", "episode_range"):
-        if key in body:
-            value = body[key]
+        if key in QingQiuTi:
+            value = QingQiuTi[key]
             if key == "name":
                 value = str(value or "").strip()
                 if not (1 <= len(value) <= 40):
                     raise param_error("项目名称需为 1–40 字")
-            setattr(project, key, value)
-    if "style" in body and body["style"] in STYLES:
-        project.style = body["style"]
-    if "aspect_ratio" in body and body["aspect_ratio"] in ASPECTS:
-        project.aspect_ratio = body["aspect_ratio"]
-    if "default_video_model_id" in body:
-        project.default_video_model_id = body["default_video_model_id"]
-    if "default_resolution" in body:
-        project.default_resolution = str(body["default_resolution"])
-    if "max_shot_seconds" in body:
-        project.max_shot_seconds = max(1, min(30, int(body["max_shot_seconds"])))
-    project.updated_at = _now()
+            setattr(ZhuanJuXiangMu, key, value)
+    if "style" in QingQiuTi and QingQiuTi["style"] in STYLES:
+        ZhuanJuXiangMu.style = QingQiuTi["style"]
+    if "aspect_ratio" in QingQiuTi and QingQiuTi["aspect_ratio"] in ASPECTS:
+        ZhuanJuXiangMu.aspect_ratio = QingQiuTi["aspect_ratio"]
+    if "default_video_model_id" in QingQiuTi:
+        ZhuanJuXiangMu.default_video_model_id = QingQiuTi["default_video_model_id"]
+    if "default_resolution" in QingQiuTi:
+        ZhuanJuXiangMu.default_resolution = str(QingQiuTi["default_resolution"])
+    if "max_shot_seconds" in QingQiuTi:
+        ZhuanJuXiangMu.max_shot_seconds = max(1, min(30, int(QingQiuTi["max_shot_seconds"])))
+    ZhuanJuXiangMu.updated_at = _now()
     db.commit()
-    db.refresh(project)
-    return project
+    db.refresh(ZhuanJuXiangMu)
+    return ZhuanJuXiangMu
 
 
 def delete_project(db: Session, user: User, project_id: int) -> None:
-    project = get_project(db, user, project_id)
-    project.is_deleted = 1
-    project.updated_at = _now()
-    now = project.updated_at
-    db.query(DramaEpisode).filter(DramaEpisode.project_id == project.id).update(
-        {"is_deleted": 1, "updated_at": now}
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    ZhuanJuXiangMu.is_deleted = 1
+    ZhuanJuXiangMu.updated_at = _now()
+    DangQianShiJian = ZhuanJuXiangMu.updated_at
+    db.query(DramaEpisode).filter(DramaEpisode.project_id == ZhuanJuXiangMu.id).update(
+        {"is_deleted": 1, "updated_at": DangQianShiJian}
     )
     db.commit()
 
@@ -261,10 +260,10 @@ def episode_to_dict(e: DramaEpisode) -> dict[str, Any]:
 
 
 def list_episodes(db: Session, user: User, project_id: int) -> list[dict[str, Any]]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     rows = db.execute(
         select(DramaEpisode)
-        .where(DramaEpisode.project_id == project.id, DramaEpisode.is_deleted == 0)
+        .where(DramaEpisode.project_id == ZhuanJuXiangMu.id, DramaEpisode.is_deleted == 0)
         .order_by(DramaEpisode.episode_no)
     ).scalars()
     return [episode_to_dict(e) for e in rows]
@@ -281,9 +280,9 @@ def _split_episodes(text: str) -> list[tuple[str, str]]:
             start = m.end()
             end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
             title = m.group(0).strip()[:64]
-            body = text[start:end].strip()
-            if body:
-                out.append((title or f"第 {idx + 1} 集", body))
+            QingQiuTi = text[start:end].strip()
+            if QingQiuTi:
+                out.append((title or f"第 {idx + 1} 集", QingQiuTi))
         if not out:
             raise param_error("没有解析出有效的分集内容")
     else:
@@ -296,7 +295,7 @@ def _split_episodes(text: str) -> list[tuple[str, str]]:
 def import_script(
     db: Session, user: User, project_id: int, text: str, *, reset: bool = True
 ) -> list[DramaEpisode]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     existing = list_episodes(db, user, project_id)
     if existing and any(e["review_status"] == "approved" for e in existing):
         raise param_error("已有审阅通过的剧集，请先撤销审阅或新建项目")
@@ -314,26 +313,26 @@ def import_script(
             db.query(DramaEpisode).filter(DramaEpisode.id.in_(episode_ids)).delete(
                 synchronize_session=False
             )
-    now = _now()
+    DangQianShiJian = _now()
     rows: list[DramaEpisode] = []
-    for idx, (title, body) in enumerate(_split_episodes(text), start=1):
-        episode = DramaEpisode(
-            project_id=project.id,
+    for idx, (title, QingQiuTi) in enumerate(_split_episodes(text), start=1):
+        JuJi = DramaEpisode(
+            project_id=ZhuanJuXiangMu.id,
             episode_no=idx,
             title=title,
-            script_text=body,
-            word_count=len(TAG_RE.sub("", body)),
+            script_text=QingQiuTi,
+            word_count=len(TAG_RE.sub("", QingQiuTi)),
             review_status="pending",
             parse_status="pending",
             storyboard_status="pending",
             is_deleted=0,
-            created_at=now,
-            updated_at=now,
+            created_at=DangQianShiJian,
+            updated_at=DangQianShiJian,
         )
-        db.add(episode)
-        rows.append(episode)
-    project.status = "draft"
-    project.updated_at = now
+        db.add(JuJi)
+        rows.append(JuJi)
+    ZhuanJuXiangMu.status = "draft"
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
     for row in rows:
         db.refresh(row)
@@ -341,153 +340,156 @@ def import_script(
 
 
 def patch_episode(
-    db: Session, user: User, project_id: int, episode_id: int, body: dict[str, Any]
+    db: Session, user: User, project_id: int, episode_id: int, QingQiuTi: dict[str, Any]
 ) -> DramaEpisode:
-    project = get_project(db, user, project_id)
-    episode = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JuJi = db.execute(
         select(DramaEpisode).where(
             DramaEpisode.id == episode_id,
-            DramaEpisode.project_id == project.id,
+            DramaEpisode.project_id == ZhuanJuXiangMu.id,
             DramaEpisode.is_deleted == 0,
         )
     ).scalar_one_or_none()
-    if episode is None:
+    if JuJi is None:
         raise not_found("剧集不存在")
-    if episode.review_status == "approved":
+    if JuJi.review_status == "approved":
         raise param_error("剧集已审阅通过，请先撤销审阅")
-    if "title" in body:
-        episode.title = str(body["title"] or "").strip()[:64]
-    if "script_text" in body:
-        episode.script_text = str(body["script_text"] or "")
-        episode.word_count = len(TAG_RE.sub("", episode.script_text))
-        episode.parse_status = "pending"
-        episode.storyboard_status = "pending"
-    episode.updated_at = _now()
-    project.updated_at = episode.updated_at
+    if "title" in QingQiuTi:
+        JuJi.title = str(QingQiuTi["title"] or "").strip()[:64]
+    if "script_text" in QingQiuTi:
+        JuJi.script_text = str(QingQiuTi["script_text"] or "")
+        JuJi.word_count = len(TAG_RE.sub("", JuJi.script_text))
+        JuJi.parse_status = "pending"
+        JuJi.storyboard_status = "pending"
+    JuJi.updated_at = _now()
+    ZhuanJuXiangMu.updated_at = JuJi.updated_at
     db.commit()
-    db.refresh(episode)
-    return episode
+    db.refresh(JuJi)
+    return JuJi
 
 
 def approve_episode(db: Session, user: User, project_id: int, episode_id: int, approved: bool) -> DramaEpisode:
-    project = get_project(db, user, project_id)
-    episode = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JuJi = db.execute(
         select(DramaEpisode).where(
-            DramaEpisode.id == episode_id, DramaEpisode.project_id == project.id
+            DramaEpisode.id == episode_id, DramaEpisode.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if episode is None:
+    if JuJi is None:
         raise not_found("剧集不存在")
-    episode.review_status = "approved" if approved else "pending"
-    episode.updated_at = _now()
-    project.status = "review" if approved else "draft"
-    project.updated_at = episode.updated_at
+    JuJi.review_status = "approved" if approved else "pending"
+    JuJi.updated_at = _now()
+    ZhuanJuXiangMu.status = "review" if approved else "draft"
+    ZhuanJuXiangMu.updated_at = JuJi.updated_at
     db.commit()
-    db.refresh(episode)
-    return episode
+    db.refresh(JuJi)
+    return JuJi
 
 
 # ---------------------------------------------------------------- 剧本解析 → 分场 / 分镜
 
 
-def _style_prompt(project: DramaProject) -> str:
-    bits = [f"{STYLES.get(project.style, project.style)}风格", f"{project.aspect_ratio} 画幅"]
-    if project.world_name:
-        bits.append(f"世界：{project.world_name}")
-    if project.world_desc:
-        bits.append(project.world_desc[:120])
-    if project.style_ref:
-        bits.append(f"画风：{project.style_ref[:120]}")
-    return "，".join(bits)
+def _style_prompt(ZhuanJuXiangMu: DramaProject) -> str:
+    FengGeMiaoShuLieBiao = [f"{STYLES.get(ZhuanJuXiangMu.style, ZhuanJuXiangMu.style)}风格", f"{ZhuanJuXiangMu.aspect_ratio} 画幅"]
+    if ZhuanJuXiangMu.world_name:
+        FengGeMiaoShuLieBiao.append(f"世界：{ZhuanJuXiangMu.world_name}")
+    if ZhuanJuXiangMu.world_desc:
+        FengGeMiaoShuLieBiao.append(ZhuanJuXiangMu.world_desc[:120])
+    if ZhuanJuXiangMu.style_ref:
+        FengGeMiaoShuLieBiao.append(f"画风：{ZhuanJuXiangMu.style_ref[:120]}")
+    return "，".join(FengGeMiaoShuLieBiao)
 
 
-def parse_episode(db: Session, project: DramaProject, episode: DramaEpisode) -> dict[str, int]:
-    text = (episode.script_text or "").strip()
+def parse_episode(db: Session, ZhuanJuXiangMu: DramaProject, JuJi: DramaEpisode) -> dict[str, int]:
+    text = (JuJi.script_text or "").strip()
     if not text:
-        raise param_error(f"第 {episode.episode_no} 集剧本为空")
-    segments = [s.strip() for s in SENTENCE_RE.findall(text) if len(s.strip()) >= 4]
-    if not segments:
-        segments = [text[:200]]
-    segments = segments[:MAX_SHOTS_PER_EPISODE]
-    now = _now()
-    db.query(DramaShot).filter(DramaShot.episode_id == episode.id).delete(synchronize_session=False)
-    db.query(DramaScene).filter(DramaScene.episode_id == episode.id).delete(synchronize_session=False)
+        raise param_error(f"第 {JuJi.episode_no} 集剧本为空")
+    # 先按句号/问号/换行切成句子；中文剧本没有分场标记时，这是最稳的切镜方式。
+    WenBenDuanLieBiao = [s.strip() for s in SENTENCE_RE.findall(text) if len(s.strip()) >= 4]
+    if not WenBenDuanLieBiao:
+        WenBenDuanLieBiao = [text[:200]]
+    WenBenDuanLieBiao = WenBenDuanLieBiao[:MAX_SHOTS_PER_EPISODE]
+    DangQianShiJian = _now()
+    # 重新解析先清掉本集旧分场/分镜，避免新旧镜头混在一起；已生成版本随镜头一起清。
+    db.query(DramaShot).filter(DramaShot.episode_id == JuJi.id).delete(synchronize_session=False)
+    db.query(DramaScene).filter(DramaScene.episode_id == JuJi.id).delete(synchronize_session=False)
     db.flush()
 
-    base = _style_prompt(project)
-    scenes = 0
-    shots = 0
-    per_scene = 4
-    for scene_idx in range(0, len(segments), per_scene):
-        chunk = segments[scene_idx : scene_idx + per_scene]
-        scene = DramaScene(
-            project_id=project.id,
-            episode_id=episode.id,
-            scene_no=scenes + 1,
-            name=f"第 {scenes + 1} 场 · {_scene_name(chunk[0])}",
-            script_text="".join(chunk)[:2000],
+    FengGeJiChu = _style_prompt(ZhuanJuXiangMu)
+    ChangJingShu = 0
+    JingTouLieBiao = 0
+    MeiChangJingJingTouShu = 4
+    # 每 4 镜归一场是当前约定；等真实 LLM 分场后，这个常量会被模型结果替换。
+    for ChangJingSuoYin in range(0, len(WenBenDuanLieBiao), MeiChangJingJingTouShu):
+        WenBenKuai = WenBenDuanLieBiao[ChangJingSuoYin : ChangJingSuoYin + MeiChangJingJingTouShu]
+        ChangJing = DramaScene(
+            project_id=ZhuanJuXiangMu.id,
+            episode_id=JuJi.id,
+            scene_no=ChangJingShu + 1,
+            name=f"第 {ChangJingShu + 1} 场 · {_scene_name(WenBenKuai[0])}",
+            script_text="".join(WenBenKuai)[:2000],
             confirm_status="pending",
-            sort_order=scenes,
-            created_at=now,
-            updated_at=now,
+            sort_order=ChangJingShu,
+            created_at=DangQianShiJian,
+            updated_at=DangQianShiJian,
         )
-        db.add(scene)
+        db.add(ChangJing)
         db.flush()
-        scenes += 1
-        for seg in chunk:
-            shots += 1
+        ChangJingShu += 1
+        for WenBenDuan in WenBenKuai:
+            JingTouLieBiao += 1
             db.add(
                 DramaShot(
-                    project_id=project.id,
-                    episode_id=episode.id,
-                    scene_id=scene.id,
-                    sort_order=shots - 1,
-                    shot_no=shots,
-                    script_text=seg,
-                    prompt=f"{base}。镜头：{seg}",
-                    video_model_id=project.default_video_model_id,
-                    resolution=project.default_resolution,
-                    duration_sec=min(project.max_shot_seconds, 5),
+                    project_id=ZhuanJuXiangMu.id,
+                    episode_id=JuJi.id,
+                    scene_id=ChangJing.id,
+                    sort_order=JingTouLieBiao - 1,
+                    shot_no=JingTouLieBiao,
+                    script_text=WenBenDuan,
+                    prompt=f"{FengGeJiChu}。镜头：{WenBenDuan}",
+                    video_model_id=ZhuanJuXiangMu.default_video_model_id,
+                    resolution=ZhuanJuXiangMu.default_resolution,
+                    duration_sec=min(ZhuanJuXiangMu.max_shot_seconds, 5),
                     mode="text",
                     refs=[],
                     extra_refs=[],
                     confirm_status="pending",
                     status="pending",
-                    created_at=now,
-                    updated_at=now,
+                    created_at=DangQianShiJian,
+                    updated_at=DangQianShiJian,
                 )
             )
-    episode.parse_status = "succeeded"
-    episode.storyboard_status = "pending"
-    episode.updated_at = now
-    project.status = "review"
-    project.updated_at = now
+    JuJi.parse_status = "succeeded"
+    JuJi.storyboard_status = "pending"
+    JuJi.updated_at = DangQianShiJian
+    ZhuanJuXiangMu.status = "review"
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
-    return {"scenes": scenes, "shots": shots}
+    return {"scenes": ChangJingShu, "shots": JingTouLieBiao}
 
 
 def _scene_name(segment: str) -> str:
-    clean = re.sub(r"[^\w\u4e00-\u9fff]", "", segment)
-    return clean[:12] or "场景"
+    GanJingWenBen = re.sub(r"[^\w\u4e00-\u9fff]", "", segment)
+    return GanJingWenBen[:12] or "场景"
 
 
 def parse_project(db: Session, user: User, project_id: int, episode_id: int | None = None) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     stmt = select(DramaEpisode).where(
-        DramaEpisode.project_id == project.id, DramaEpisode.is_deleted == 0
+        DramaEpisode.project_id == ZhuanJuXiangMu.id, DramaEpisode.is_deleted == 0
     )
     if episode_id is not None:
         stmt = stmt.where(DramaEpisode.id == episode_id)
-    episodes = list(db.execute(stmt.order_by(DramaEpisode.episode_no)).scalars())
-    if not episodes:
+    JuJiLieBiao = list(db.execute(stmt.order_by(DramaEpisode.episode_no)).scalars())
+    if not JuJiLieBiao:
         raise param_error("请先导入剧本")
-    total_scenes = 0
-    total_shots = 0
-    for episode in episodes:
-        result = parse_episode(db, project, episode)
-        total_scenes += result["scenes"]
-        total_shots += result["shots"]
-    return {"episodes": len(episodes), "scenes": total_scenes, "shots": total_shots}
+    ZongChangJingShu = 0
+    ZongJingTouShu = 0
+    for JuJi in JuJiLieBiao:
+        JieGuo = parse_episode(db, ZhuanJuXiangMu, JuJi)
+        ZongChangJingShu += JieGuo["scenes"]
+        ZongJingTouShu += JieGuo["shots"]
+    return {"episodes": len(JuJiLieBiao), "scenes": ZongChangJingShu, "shots": ZongJingTouShu}
 
 
 # ---------------------------------------------------------------- 资产
@@ -512,137 +514,137 @@ def asset_to_dict(a: DramaAsset, image_url: str | None = None) -> dict[str, Any]
 
 
 def list_assets(db: Session, user: User, project_id: int) -> list[dict[str, Any]]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     rows = list(
         db.execute(
             select(DramaAsset)
-            .where(DramaAsset.project_id == project.id)
+            .where(DramaAsset.project_id == ZhuanJuXiangMu.id)
             .order_by(DramaAsset.asset_type, DramaAsset.id)
         ).scalars()
     )
     image_ids = [a.main_image_asset_id for a in rows if a.main_image_asset_id]
     urls: dict[int, str] = {}
     if image_ids:
-        for asset in db.execute(select(Asset).where(Asset.id.in_(image_ids))).scalars():
-            urls[asset.id] = asset.url
+        for ZiChan in db.execute(select(Asset).where(Asset.id.in_(image_ids))).scalars():
+            urls[ZiChan.id] = ZiChan.url
     return [asset_to_dict(a, urls.get(a.main_image_asset_id or 0)) for a in rows]
 
 
-def asset_detail(db: Session, asset: DramaAsset) -> dict[str, Any]:
+def asset_detail(db: Session, ZiChan: DramaAsset) -> dict[str, Any]:
     url = None
-    if asset.main_image_asset_id:
-        row = db.get(Asset, asset.main_image_asset_id)
+    if ZiChan.main_image_asset_id:
+        row = db.get(Asset, ZiChan.main_image_asset_id)
         url = row.url if row else None
-    return asset_to_dict(asset, url)
+    return asset_to_dict(ZiChan, url)
 
 
-def create_asset(db: Session, user: User, project_id: int, body: dict[str, Any]) -> DramaAsset:
-    project = get_project(db, user, project_id)
-    asset_type = str(body.get("asset_type") or "character")
+def create_asset(db: Session, user: User, project_id: int, QingQiuTi: dict[str, Any]) -> DramaAsset:
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    asset_type = str(QingQiuTi.get("asset_type") or "character")
     if asset_type not in ASSET_TYPES:
         raise param_error("资产类型只能是 character / prop / scene")
-    name = str(body.get("name") or "").strip()
+    name = str(QingQiuTi.get("name") or "").strip()
     if not (1 <= len(name) <= 64):
         raise param_error("资产名称需为 1–64 字")
-    image_id = body.get("main_image_asset_id")
+    image_id = QingQiuTi.get("main_image_asset_id")
     if image_id is not None:
         owned = db.execute(
             select(Asset).where(Asset.id == image_id, Asset.user_id == user.id)
         ).scalar_one_or_none()
         if owned is None:
             raise not_found("形象图素材不存在")
-    now = _now()
-    asset = DramaAsset(
-        project_id=project.id,
+    DangQianShiJian = _now()
+    ZiChan = DramaAsset(
+        project_id=ZhuanJuXiangMu.id,
         asset_type=asset_type,
         name=name,
-        description=body.get("description"),
-        prompt=body.get("prompt"),
-        background=body.get("background"),
+        description=QingQiuTi.get("description"),
+        prompt=QingQiuTi.get("prompt"),
+        background=QingQiuTi.get("background"),
         main_image_asset_id=image_id,
-        episode_ids=body.get("episode_ids") or [],
+        episode_ids=QingQiuTi.get("episode_ids") or [],
         review_status="confirmed",
         status="ready" if image_id else "pending",
-        created_at=now,
-        updated_at=now,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
-    db.add(asset)
-    project.updated_at = now
+    db.add(ZiChan)
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
-    db.refresh(asset)
-    return asset
+    db.refresh(ZiChan)
+    return ZiChan
 
 
 def patch_asset(
-    db: Session, user: User, project_id: int, asset_id: int, body: dict[str, Any]
+    db: Session, user: User, project_id: int, asset_id: int, QingQiuTi: dict[str, Any]
 ) -> DramaAsset:
-    project = get_project(db, user, project_id)
-    asset = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    ZiChan = db.execute(
         select(DramaAsset).where(
-            DramaAsset.id == asset_id, DramaAsset.project_id == project.id
+            DramaAsset.id == asset_id, DramaAsset.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if asset is None:
+    if ZiChan is None:
         raise not_found("资产不存在")
     for key in ("description", "prompt", "background"):
-        if key in body:
-            setattr(asset, key, body[key])
-    if "name" in body:
-        name = str(body["name"] or "").strip()
+        if key in QingQiuTi:
+            setattr(ZiChan, key, QingQiuTi[key])
+    if "name" in QingQiuTi:
+        name = str(QingQiuTi["name"] or "").strip()
         if not (1 <= len(name) <= 64):
             raise param_error("资产名称需为 1–64 字")
-        asset.name = name
-    if "episode_ids" in body:
-        asset.episode_ids = body["episode_ids"] or []
-    if "main_image_asset_id" in body:
-        image_id = body["main_image_asset_id"]
+        ZiChan.name = name
+    if "episode_ids" in QingQiuTi:
+        ZiChan.episode_ids = QingQiuTi["episode_ids"] or []
+    if "main_image_asset_id" in QingQiuTi:
+        image_id = QingQiuTi["main_image_asset_id"]
         if image_id is not None:
             owned = db.execute(
                 select(Asset).where(Asset.id == image_id, Asset.user_id == user.id)
             ).scalar_one_or_none()
             if owned is None:
                 raise not_found("形象图素材不存在")
-        asset.main_image_asset_id = image_id
-        asset.status = "ready" if image_id else "pending"
-    asset.updated_at = _now()
-    project.updated_at = asset.updated_at
+        ZiChan.main_image_asset_id = image_id
+        ZiChan.status = "ready" if image_id else "pending"
+    ZiChan.updated_at = _now()
+    ZhuanJuXiangMu.updated_at = ZiChan.updated_at
     db.commit()
-    db.refresh(asset)
-    return asset
+    db.refresh(ZiChan)
+    return ZiChan
 
 
 def delete_asset(db: Session, user: User, project_id: int, asset_id: int) -> None:
-    project = get_project(db, user, project_id)
-    asset = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    ZiChan = db.execute(
         select(DramaAsset).where(
-            DramaAsset.id == asset_id, DramaAsset.project_id == project.id
+            DramaAsset.id == asset_id, DramaAsset.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if asset is None:
+    if ZiChan is None:
         raise not_found("资产不存在")
-    db.delete(asset)
+    db.delete(ZiChan)
     db.commit()
 
 
 # ---------------------------------------------------------------- 分镜
 
 
-def _shot_to_dict(shot: DramaShot, versions: list[DramaShotVersion] | None = None) -> dict[str, Any]:
+def _shot_to_dict(JingTou: DramaShot, versions: list[DramaShotVersion] | None = None) -> dict[str, Any]:
     data = {
-        "id": shot.id,
-        "scene_id": shot.scene_id,
-        "shot_no": shot.shot_no,
-        "sort_order": shot.sort_order,
-        "script_text": shot.script_text,
-        "prompt": shot.prompt,
-        "video_model_id": shot.video_model_id,
-        "resolution": shot.resolution,
-        "duration_sec": shot.duration_sec,
-        "mode": shot.mode,
-        "refs": shot.refs or [],
-        "confirm_status": shot.confirm_status,
-        "status": shot.status,
-        "updated_at": _iso(shot.updated_at),
+        "id": JingTou.id,
+        "scene_id": JingTou.scene_id,
+        "shot_no": JingTou.shot_no,
+        "sort_order": JingTou.sort_order,
+        "script_text": JingTou.script_text,
+        "prompt": JingTou.prompt,
+        "video_model_id": JingTou.video_model_id,
+        "resolution": JingTou.resolution,
+        "duration_sec": JingTou.duration_sec,
+        "mode": JingTou.mode,
+        "refs": JingTou.refs or [],
+        "confirm_status": JingTou.confirm_status,
+        "status": JingTou.status,
+        "updated_at": _iso(JingTou.updated_at),
     }
     if versions is not None:
         data["versions"] = versions
@@ -673,11 +675,11 @@ def _versions_for_shots(db: Session, shot_ids: list[int]) -> dict[int, list[dict
             .order_by(DramaShotVersion.id.desc())
         ).scalars()
     )
-    asset_ids = [v.video_asset_id for v in rows if v.video_asset_id]
+    ZiChanIdLieBiao = [v.video_asset_id for v in rows if v.video_asset_id]
     urls: dict[int, str] = {}
-    if asset_ids:
-        for asset in db.execute(select(Asset).where(Asset.id.in_(asset_ids))).scalars():
-            urls[asset.id] = asset.url
+    if ZiChanIdLieBiao:
+        for ZiChan in db.execute(select(Asset).where(Asset.id.in_(ZiChanIdLieBiao))).scalars():
+            urls[ZiChan.id] = ZiChan.url
     out: dict[int, list[dict[str, Any]]] = {}
     for v in rows:
         out.setdefault(v.shot_id, []).append(version_to_dict(v, urls.get(v.video_asset_id or 0)))
@@ -687,15 +689,15 @@ def _versions_for_shots(db: Session, shot_ids: list[int]) -> dict[int, list[dict
 def get_storyboard(
     db: Session, user: User, project_id: int, episode_id: int | None = None
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     ep_stmt = select(DramaEpisode).where(
-        DramaEpisode.project_id == project.id, DramaEpisode.is_deleted == 0
+        DramaEpisode.project_id == ZhuanJuXiangMu.id, DramaEpisode.is_deleted == 0
     )
     if episode_id is not None:
         ep_stmt = ep_stmt.where(DramaEpisode.id == episode_id)
-    episodes = list(db.execute(ep_stmt.order_by(DramaEpisode.episode_no)).scalars())
-    episode_ids = [e.id for e in episodes]
-    scenes = (
+    JuJiLieBiao = list(db.execute(ep_stmt.order_by(DramaEpisode.episode_no)).scalars())
+    episode_ids = [e.id for e in JuJiLieBiao]
+    ChangJingShu = (
         list(
             db.execute(
                 select(DramaScene)
@@ -706,7 +708,7 @@ def get_storyboard(
         if episode_ids
         else []
     )
-    shots = (
+    JingTouLieBiao = (
         list(
             db.execute(
                 select(DramaShot)
@@ -717,14 +719,14 @@ def get_storyboard(
         if episode_ids
         else []
     )
-    versions = _versions_for_shots(db, [s.id for s in shots])
+    versions = _versions_for_shots(db, [s.id for s in JingTouLieBiao])
     shots_by_scene: dict[int, list[dict[str, Any]]] = {}
-    for s in shots:
+    for s in JingTouLieBiao:
         shots_by_scene.setdefault(s.scene_id or 0, []).append(
             _shot_to_dict(s, versions.get(s.id, []))
         )
     scenes_by_episode: dict[int, list[dict[str, Any]]] = {}
-    for sc in scenes:
+    for sc in ChangJingShu:
         scenes_by_episode.setdefault(sc.episode_id, []).append(
             {
                 "id": sc.id,
@@ -741,125 +743,125 @@ def get_storyboard(
                 **episode_to_dict(e),
                 "scenes": scenes_by_episode.get(e.id, []),
             }
-            for e in episodes
+            for e in JuJiLieBiao
         ]
     }
 
 
 def patch_shot(
-    db: Session, user: User, project_id: int, shot_id: int, body: dict[str, Any]
+    db: Session, user: User, project_id: int, shot_id: int, QingQiuTi: dict[str, Any]
 ) -> DramaShot:
-    project = get_project(db, user, project_id)
-    shot = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JingTou = db.execute(
         select(DramaShot).where(
-            DramaShot.id == shot_id, DramaShot.project_id == project.id
+            DramaShot.id == shot_id, DramaShot.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if shot is None:
+    if JingTou is None:
         raise not_found("镜头不存在")
     for key in ("script_text", "prompt"):
-        if key in body:
-            setattr(shot, key, body[key])
-    if "duration_sec" in body and body["duration_sec"] is not None:
-        shot.duration_sec = max(1, min(project.max_shot_seconds, int(body["duration_sec"])))
-    if "resolution" in body:
-        shot.resolution = body["resolution"]
-    if "video_model_id" in body:
-        shot.video_model_id = body["video_model_id"]
-    if "confirm_status" in body and body["confirm_status"] in ("pending", "confirmed"):
-        shot.confirm_status = body["confirm_status"]
-    if "status" in body and body["status"] in ("pending", "generating", "done", "failed"):
-        shot.status = body["status"]
-    if "refs" in body and isinstance(body["refs"], list):
-        shot.refs = body["refs"]
-    shot.updated_at = _now()
-    project.updated_at = shot.updated_at
+        if key in QingQiuTi:
+            setattr(JingTou, key, QingQiuTi[key])
+    if "duration_sec" in QingQiuTi and QingQiuTi["duration_sec"] is not None:
+        JingTou.duration_sec = max(1, min(ZhuanJuXiangMu.max_shot_seconds, int(QingQiuTi["duration_sec"])))
+    if "resolution" in QingQiuTi:
+        JingTou.resolution = QingQiuTi["resolution"]
+    if "video_model_id" in QingQiuTi:
+        JingTou.video_model_id = QingQiuTi["video_model_id"]
+    if "confirm_status" in QingQiuTi and QingQiuTi["confirm_status"] in ("pending", "confirmed"):
+        JingTou.confirm_status = QingQiuTi["confirm_status"]
+    if "status" in QingQiuTi and QingQiuTi["status"] in ("pending", "generating", "done", "failed"):
+        JingTou.status = QingQiuTi["status"]
+    if "refs" in QingQiuTi and isinstance(QingQiuTi["refs"], list):
+        JingTou.refs = QingQiuTi["refs"]
+    JingTou.updated_at = _now()
+    ZhuanJuXiangMu.updated_at = JingTou.updated_at
     db.commit()
-    db.refresh(shot)
-    return shot
+    db.refresh(JingTou)
+    return JingTou
 
 
-def add_shot(db: Session, user: User, project_id: int, body: dict[str, Any]) -> DramaShot:
-    project = get_project(db, user, project_id)
-    scene_id = body.get("scene_id")
+def add_shot(db: Session, user: User, project_id: int, QingQiuTi: dict[str, Any]) -> DramaShot:
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    scene_id = QingQiuTi.get("scene_id")
     if not scene_id:
         raise param_error("请指定场景")
-    scene = db.execute(
+    ChangJing = db.execute(
         select(DramaScene).where(
-            DramaScene.id == scene_id, DramaScene.project_id == project.id
+            DramaScene.id == scene_id, DramaScene.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if scene is None:
+    if ChangJing is None:
         raise not_found("场景不存在")
     max_no = db.execute(
-        select(func.max(DramaShot.shot_no)).where(DramaShot.episode_id == scene.episode_id)
+        select(func.max(DramaShot.shot_no)).where(DramaShot.episode_id == ChangJing.episode_id)
     ).scalar_one() or 0
-    now = _now()
-    shot = DramaShot(
-        project_id=project.id,
-        episode_id=scene.episode_id,
-        scene_id=scene.id,
+    DangQianShiJian = _now()
+    JingTou = DramaShot(
+        project_id=ZhuanJuXiangMu.id,
+        episode_id=ChangJing.episode_id,
+        scene_id=ChangJing.id,
         sort_order=int(max_no),
         shot_no=int(max_no) + 1,
-        script_text=body.get("script_text") or "空白镜头",
-        prompt=body.get("prompt") or f"{_style_prompt(project)}。空白镜头",
-        video_model_id=project.default_video_model_id,
-        resolution=project.default_resolution,
-        duration_sec=min(project.max_shot_seconds, 5),
+        script_text=QingQiuTi.get("script_text") or "空白镜头",
+        prompt=QingQiuTi.get("prompt") or f"{_style_prompt(project)}。空白镜头",
+        video_model_id=ZhuanJuXiangMu.default_video_model_id,
+        resolution=ZhuanJuXiangMu.default_resolution,
+        duration_sec=min(ZhuanJuXiangMu.max_shot_seconds, 5),
         mode="text",
         refs=[],
         extra_refs=[],
         confirm_status="pending",
         status="pending",
-        created_at=now,
-        updated_at=now,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
-    db.add(shot)
-    project.updated_at = now
+    db.add(JingTou)
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
-    db.refresh(shot)
-    return shot
+    db.refresh(JingTou)
+    return JingTou
 
 
 def delete_shot(db: Session, user: User, project_id: int, shot_id: int) -> None:
-    project = get_project(db, user, project_id)
-    shot = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JingTou = db.execute(
         select(DramaShot).where(
-            DramaShot.id == shot_id, DramaShot.project_id == project.id
+            DramaShot.id == shot_id, DramaShot.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if shot is None:
+    if JingTou is None:
         raise not_found("镜头不存在")
-    db.query(DramaShotVersion).filter(DramaShotVersion.shot_id == shot.id).delete(
+    db.query(DramaShotVersion).filter(DramaShotVersion.shot_id == JingTou.id).delete(
         synchronize_session=False
     )
-    db.delete(shot)
+    db.delete(JingTou)
     db.commit()
 
 
 def approve_storyboard(db: Session, user: User, project_id: int, episode_id: int) -> dict[str, int]:
-    project = get_project(db, user, project_id)
-    episode = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JuJi = db.execute(
         select(DramaEpisode).where(
-            DramaEpisode.id == episode_id, DramaEpisode.project_id == project.id
+            DramaEpisode.id == episode_id, DramaEpisode.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if episode is None:
+    if JuJi is None:
         raise not_found("剧集不存在")
-    now = _now()
-    db.query(DramaScene).filter(DramaScene.episode_id == episode.id).update(
-        {"confirm_status": "confirmed", "updated_at": now}
+    DangQianShiJian = _now()
+    db.query(DramaScene).filter(DramaScene.episode_id == JuJi.id).update(
+        {"confirm_status": "confirmed", "updated_at": DangQianShiJian}
     )
-    shots = db.execute(select(DramaShot).where(DramaShot.episode_id == episode.id)).scalars()
+    JingTouLieBiao = db.execute(select(DramaShot).where(DramaShot.episode_id == JuJi.id)).scalars()
     count = 0
-    for shot in shots:
-        shot.confirm_status = "confirmed"
-        shot.updated_at = now
+    for JingTou in JingTouLieBiao:
+        JingTou.confirm_status = "confirmed"
+        JingTou.updated_at = DangQianShiJian
         count += 1
-    episode.storyboard_status = "confirmed"
-    episode.updated_at = now
-    project.status = "producing"
-    project.updated_at = now
+    JuJi.storyboard_status = "confirmed"
+    JuJi.updated_at = DangQianShiJian
+    ZhuanJuXiangMu.status = "producing"
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
     return {"shots": count}
 
@@ -867,208 +869,210 @@ def approve_storyboard(db: Session, user: User, project_id: int, episode_id: int
 # ---------------------------------------------------------------- 镜头生成
 
 
-def _video_model(db: Session, project: DramaProject, shot: DramaShot) -> ModelRegistry:
-    if shot.video_model_id:
-        return registry.get_model(db, shot.video_model_id)
-    if project.default_video_model_id:
-        return registry.get_model(db, project.default_video_model_id)
+def _video_model(db: Session, ZhuanJuXiangMu: DramaProject, JingTou: DramaShot) -> ModelRegistry:
+    if JingTou.video_model_id:
+        return registry.get_model(db, JingTou.video_model_id)
+    if ZhuanJuXiangMu.default_video_model_id:
+        return registry.get_model(db, ZhuanJuXiangMu.default_video_model_id)
     models = registry.list_models(db, capability="text_to_video")
     if not models:
         raise param_error("没有可用的视频模型，请先在后台配置")
     return models[0]
 
 
-def generate_shot(db: Session, user: User, shot: DramaShot, project: DramaProject) -> dict[str, Any]:
-    model = _video_model(db, project, shot)
-    caps = model.capabilities or {}
-    resolutions = [str(x) for x in (caps.get("resolution_options") or [])]
-    resolution = project.default_resolution if project.default_resolution in resolutions else (
-        resolutions[0] if resolutions else project.default_resolution
+def generate_shot(db: Session, user: User, JingTou: DramaShot, ZhuanJuXiangMu: DramaProject) -> dict[str, Any]:
+    MoXing = _video_model(db, ZhuanJuXiangMu, JingTou)
+    NengLi = MoXing.capabilities or {}
+    FenBianLvLieBiao = [str(x) for x in (NengLi.get("resolution_options") or [])]
+    # 项目默认分辨率不在模型能力里时，退到模型支持的第一个档位，别把渠道不认识的值发过去。
+    FenBianLv = ZhuanJuXiangMu.default_resolution if ZhuanJuXiangMu.default_resolution in FenBianLvLieBiao else (
+        FenBianLvLieBiao[0] if FenBianLvLieBiao else ZhuanJuXiangMu.default_resolution
     )
-    aspects = [str(x) for x in (caps.get("aspect_ratios") or [])]
-    aspect = project.aspect_ratio if project.aspect_ratio in aspects else (
-        aspects[0] if aspects else project.aspect_ratio
+    BiLiLieBiao = [str(x) for x in (NengLi.get("aspect_ratios") or [])]
+    HuaMianBiLi = ZhuanJuXiangMu.aspect_ratio if ZhuanJuXiangMu.aspect_ratio in BiLiLieBiao else (
+        BiLiLieBiao[0] if BiLiLieBiao else ZhuanJuXiangMu.aspect_ratio
     )
-    durations = [int(x) for x in (caps.get("durations") or []) if str(x).isdigit()]
-    want = int(shot.duration_sec or 5)
-    duration = want if not durations or want in durations else min(durations, key=lambda x: abs(x - want))
+    ShiChangLieBiao = [int(x) for x in (NengLi.get("durations") or []) if str(x).isdigit()]
+    QiWangShiChang = int(JingTou.duration_sec or 5)
+    ShiChang = QiWangShiChang if not ShiChangLieBiao or QiWangShiChang in ShiChangLieBiao else min(ShiChangLieBiao, key=lambda x: abs(x - QiWangShiChang))
 
-    # 参考图：镜头 refs 里指向的资产形象图
-    ref_ids: list[int] = []
-    refs = shot.refs or []
-    asset_ids = [int(r.get("asset_id")) for r in refs if isinstance(r, dict) and r.get("asset_id")]
-    if asset_ids:
+    # 镜头 refs 里存的是剧集资产 id；提交前换成真实可用的图片地址，最多 4 张，多了渠道会拒。
+    CanKaoTuIdLieBiao: list[int] = []
+    refs = JingTou.refs or []
+    ZiChanIdLieBiao = [int(r.get("asset_id")) for r in refs if isinstance(r, dict) and r.get("asset_id")]
+    if ZiChanIdLieBiao:
         for a in db.execute(
             select(DramaAsset).where(
-                DramaAsset.id.in_(asset_ids), DramaAsset.project_id == project.id
+                DramaAsset.id.in_(ZiChanIdLieBiao), DramaAsset.project_id == ZhuanJuXiangMu.id
             )
         ).scalars():
             if a.main_image_asset_id:
-                ref_ids.append(a.main_image_asset_id)
-    if shot.station_image_asset_id:
-        ref_ids.append(shot.station_image_asset_id)
-    resolved_refs = (
-        studio.resolve_reference_assets(db, user, ref_ids[:4], expected_type="image")
-        if ref_ids
+                CanKaoTuIdLieBiao.append(a.main_image_asset_id)
+    if JingTou.station_image_asset_id:
+        CanKaoTuIdLieBiao.append(JingTou.station_image_asset_id)
+    JieXiCanKaoTuLieBiao = (
+        studio.resolve_reference_assets(db, user, CanKaoTuIdLieBiao[:4], expected_type="image")
+        if CanKaoTuIdLieBiao
         else []
     )
     params: dict[str, Any] = {
-        "prompt": shot.prompt or shot.script_text or "镜头",
-        "duration": duration,
-        "resolution": resolution,
-        "aspect_ratio": aspect,
+        "prompt": JingTou.prompt or JingTou.script_text or "镜头",
+        "duration": ShiChang,
+        "resolution": FenBianLv,
+        "aspect_ratio": HuaMianBiLi,
         "has_audio": False,
-        "reference_image_count": len(resolved_refs),
-        "drama_shot_id": shot.id,
-        "episode_id": shot.episode_id,
+        "reference_image_count": len(JieXiCanKaoTuLieBiao),
+        "drama_shot_id": JingTou.id,
+        "episode_id": JingTou.episode_id,
     }
-    if resolved_refs:
-        params["reference_assets"] = resolved_refs
-    task, created = tasks.create_task(
+    if JieXiCanKaoTuLieBiao:
+        params["reference_assets"] = JieXiCanKaoTuLieBiao
+    # 生成不是同步返回：先落任务、冻结积分，成功后由统一轮询写回镜头版本。
+    RenWu, ShiFouXinJian = tasks.create_task(
         db,
         user=user,
         biz_type="video",
-        model_key=model.model_key,
+        model_key=MoXing.model_key,
         params=params,
         project_type="drama",
-        project_id=project.id,
+        project_id=ZhuanJuXiangMu.id,
     )
-    shot.status = "generating"
-    shot.updated_at = _now()
-    project.updated_at = shot.updated_at
+    JingTou.status = "generating"
+    JingTou.updated_at = _now()
+    ZhuanJuXiangMu.updated_at = JingTou.updated_at
     db.commit()
     return {
-        "task_no": task.task_no,
-        "status": task.status,
-        "estimated_points": task.estimated_points,
-        "created": created,
-        "shot_id": shot.id,
+        "task_no": RenWu.task_no,
+        "status": RenWu.status,
+        "estimated_points": RenWu.estimated_points,
+        "created": ShiFouXinJian,
+        "shot_id": JingTou.id,
     }
 
 
 def generate_shot_by_id(
     db: Session, user: User, project_id: int, shot_id: int
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    shot = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JingTou = db.execute(
         select(DramaShot).where(
-            DramaShot.id == shot_id, DramaShot.project_id == project.id
+            DramaShot.id == shot_id, DramaShot.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if shot is None:
+    if JingTou is None:
         raise not_found("镜头不存在")
-    return generate_shot(db, user, shot, project)
+    return generate_shot(db, user, JingTou, ZhuanJuXiangMu)
 
 
 def generate_pending_shots(
     db: Session, user: User, project_id: int, *, limit: int = 5, episode_id: int | None = None
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     stmt = select(DramaShot).where(
-        DramaShot.project_id == project.id, DramaShot.status.in_(["pending", "failed"])
+        DramaShot.project_id == ZhuanJuXiangMu.id, DramaShot.status.in_(["pending", "failed"])
     )
     if episode_id is not None:
         stmt = stmt.where(DramaShot.episode_id == episode_id)
-    shots = list(db.execute(stmt.order_by(DramaShot.sort_order).limit(limit)).scalars())
+    JingTouLieBiao = list(db.execute(stmt.order_by(DramaShot.sort_order).limit(limit)).scalars())
     created = []
     errors = []
-    for shot in shots:
+    for JingTou in JingTouLieBiao:
         try:
-            result = generate_shot(db, user, shot, project)
-            created.append(result)
+            JieGuo = generate_shot(db, user, JingTou, ZhuanJuXiangMu)
+            created.append(JieGuo)
         except AppError as exc:
-            errors.append({"shot_id": shot.id, "message": exc.message})
+            errors.append({"shot_id": JingTou.id, "message": exc.message})
             break  # 积分不足 / 并发上限时停止，避免继续失败
     return {"submitted": created, "errors": errors}
 
 
 def list_shot_versions(db: Session, user: User, project_id: int, shot_id: int) -> list[dict[str, Any]]:
-    project = get_project(db, user, project_id)
-    shot = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JingTou = db.execute(
         select(DramaShot).where(
-            DramaShot.id == shot_id, DramaShot.project_id == project.id
+            DramaShot.id == shot_id, DramaShot.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if shot is None:
+    if JingTou is None:
         raise not_found("镜头不存在")
-    versions = _versions_for_shots(db, [shot.id]).get(shot.id, [])
+    versions = _versions_for_shots(db, [JingTou.id]).get(JingTou.id, [])
     return versions
 
 
 def select_version(
     db: Session, user: User, project_id: int, shot_id: int, version_id: int
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    shot = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JingTou = db.execute(
         select(DramaShot).where(
-            DramaShot.id == shot_id, DramaShot.project_id == project.id
+            DramaShot.id == shot_id, DramaShot.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if shot is None:
+    if JingTou is None:
         raise not_found("镜头不存在")
-    version = db.execute(
+    BanBen = db.execute(
         select(DramaShotVersion).where(
-            DramaShotVersion.id == version_id, DramaShotVersion.shot_id == shot.id
+            DramaShotVersion.id == version_id, DramaShotVersion.shot_id == JingTou.id
         )
     ).scalar_one_or_none()
-    if version is None:
+    if BanBen is None:
         raise not_found("镜头版本不存在")
-    db.query(DramaShotVersion).filter(DramaShotVersion.shot_id == shot.id).update(
+    db.query(DramaShotVersion).filter(DramaShotVersion.shot_id == JingTou.id).update(
         {"is_selected": 0}
     )
-    version.is_selected = 1
-    shot.status = "done"
-    shot.updated_at = _now()
+    BanBen.is_selected = 1
+    JingTou.status = "done"
+    JingTou.updated_at = _now()
     db.commit()
-    return {"shot_id": shot.id, "version_id": version.id}
+    return {"shot_id": JingTou.id, "version_id": BanBen.id}
 
 
-def on_task_succeeded(db: Session, task: Task, assets: list[dict[str, Any]]) -> None:
+def on_task_succeeded(db: Session, RenWu: Task, ZiChanLieBiao: list[dict[str, Any]]) -> None:
     """任务成功后写回 drama_shot_versions（由 tasks._succeed_task 调用，不 commit）。"""
-    shot_id = (task.params or {}).get("drama_shot_id")
-    if not shot_id or not assets:
+    shot_id = (RenWu.params or {}).get("drama_shot_id")
+    if not shot_id or not ZiChanLieBiao:
         return
-    shot = db.get(DramaShot, int(shot_id))
-    if shot is None:
+    JingTou = db.get(DramaShot, int(shot_id))
+    if JingTou is None:
         return
-    video = next((a for a in assets if a.get("asset_type") == "video"), assets[0])
-    now = _now()
-    db.query(DramaShotVersion).filter(DramaShotVersion.shot_id == shot.id).update(
+    video = next((a for a in ZiChanLieBiao if a.get("asset_type") == "video"), ZiChanLieBiao[0])
+    DangQianShiJian = _now()
+    db.query(DramaShotVersion).filter(DramaShotVersion.shot_id == JingTou.id).update(
         {"is_selected": 0}
     )
     db.add(
         DramaShotVersion(
-            shot_id=shot.id,
-            task_id=task.id,
+            shot_id=JingTou.id,
+            task_id=RenWu.id,
             video_asset_id=video.get("id"),
             params={
-                "prompt": (task.params or {}).get("prompt"),
-                "duration": (task.params or {}).get("duration"),
-                "resolution": (task.params or {}).get("resolution"),
-                "aspect_ratio": (task.params or {}).get("aspect_ratio"),
+                "prompt": (RenWu.params or {}).get("prompt"),
+                "duration": (RenWu.params or {}).get("duration"),
+                "resolution": (RenWu.params or {}).get("resolution"),
+                "aspect_ratio": (RenWu.params or {}).get("aspect_ratio"),
             },
             tag="usable",
             is_selected=1,
             source="generated",
-            created_at=now,
+            created_at=DangQianShiJian,
         )
     )
-    shot.status = "done"
-    shot.updated_at = now
+    JingTou.status = "done"
+    JingTou.updated_at = DangQianShiJian
 
 
-def on_task_failed(db: Session, task: Task) -> None:
-    shot_id = (task.params or {}).get("drama_shot_id")
+def on_task_failed(db: Session, RenWu: Task) -> None:
+    shot_id = (RenWu.params or {}).get("drama_shot_id")
     if not shot_id:
         return
-    shot = db.get(DramaShot, int(shot_id))
-    if shot is None:
+    JingTou = db.get(DramaShot, int(shot_id))
+    if JingTou is None:
         return
     has_version = db.execute(
-        select(func.count()).select_from(DramaShotVersion).where(DramaShotVersion.shot_id == shot.id)
+        select(func.count()).select_from(DramaShotVersion).where(DramaShotVersion.shot_id == JingTou.id)
     ).scalar_one()
-    shot.status = "done" if has_version else "failed"
-    shot.updated_at = _now()
+    JingTou.status = "done" if has_version else "failed"
+    JingTou.updated_at = _now()
 
 
 # ---------------------------------------------------------------- 时间线 / 导出
@@ -1089,100 +1093,101 @@ def _selected_version(db: Session, shot_id: int) -> DramaShotVersion | None:
 
 
 def build_timeline(db: Session, user: User, project_id: int, episode_id: int) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    episode = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JuJi = db.execute(
         select(DramaEpisode).where(
-            DramaEpisode.id == episode_id, DramaEpisode.project_id == project.id
+            DramaEpisode.id == episode_id, DramaEpisode.project_id == ZhuanJuXiangMu.id
         )
     ).scalar_one_or_none()
-    if episode is None:
+    if JuJi is None:
         raise not_found("剧集不存在")
-    shots = list(
+    JingTouLieBiao = list(
         db.execute(
             select(DramaShot)
-            .where(DramaShot.episode_id == episode.id)
+            .where(DramaShot.episode_id == JuJi.id)
             .order_by(DramaShot.sort_order, DramaShot.shot_no)
         ).scalars()
     )
     items = []
-    total_ms = 0
-    for shot in shots:
-        version = _selected_version(db, shot.id)
-        if version is None or version.video_asset_id is None:
+    ZongShiChangHaoMiao = 0
+    # 时间线只收“已选用版本”的镜头；没生成视频或资产已经被删的镜头直接跳过，不占时间线。
+    for JingTou in JingTouLieBiao:
+        BanBen = _selected_version(db, JingTou.id)
+        if BanBen is None or BanBen.video_asset_id is None:
             continue
-        asset = db.get(Asset, version.video_asset_id)
-        if asset is None:
+        ZiChan = db.get(Asset, BanBen.video_asset_id)
+        if ZiChan is None:
             continue
-        duration = int(shot.duration_sec or 5) * 1000
-        total_ms += duration
+        ShiChang = int(JingTou.duration_sec or 5) * 1000
+        ZongShiChangHaoMiao += ShiChang
         items.append(
             {
-                "shot_id": shot.id,
-                "shot_no": shot.shot_no,
-                "version_id": version.id,
-                "video_asset_id": asset.id,
-                "url": asset.url,
-                "duration_ms": duration,
+                "shot_id": JingTou.id,
+                "shot_no": JingTou.shot_no,
+                "version_id": BanBen.id,
+                "video_asset_id": ZiChan.id,
+                "url": ZiChan.url,
+                "duration_ms": ShiChang,
             }
         )
     if not items:
         raise param_error("本集还没有已选用的镜头成片")
-    now = _now()
-    timeline = db.execute(
-        select(DramaTimeline).where(DramaTimeline.episode_id == episode.id)
+    DangQianShiJian = _now()
+    ShiJianXian = db.execute(
+        select(DramaTimeline).where(DramaTimeline.episode_id == JuJi.id)
     ).scalar_one_or_none()
-    if timeline is None:
-        timeline = DramaTimeline(
-            project_id=project.id,
-            episode_id=episode.id,
+    if ShiJianXian is None:
+        ShiJianXian = DramaTimeline(
+            project_id=ZhuanJuXiangMu.id,
+            episode_id=JuJi.id,
             items=items,
             status="draft",
-            created_at=now,
-            updated_at=now,
+            created_at=DangQianShiJian,
+            updated_at=DangQianShiJian,
         )
-        db.add(timeline)
+        db.add(ShiJianXian)
     else:
-        timeline.items = items
-        timeline.updated_at = now
-    project.updated_at = now
+        ShiJianXian.items = items
+        ShiJianXian.updated_at = DangQianShiJian
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
-    db.refresh(timeline)
+    db.refresh(ShiJianXian)
     return {
-        "id": timeline.id,
-        "episode_id": episode.id,
+        "id": ShiJianXian.id,
+        "episode_id": JuJi.id,
         "items": items,
-        "duration_ms": total_ms,
-        "status": timeline.status,
+        "duration_ms": ZongShiChangHaoMiao,
+        "status": ShiJianXian.status,
     }
 
 
 def get_timeline(
     db: Session, user: User, project_id: int, episode_id: int
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    timeline = db.execute(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    ShiJianXian = db.execute(
         select(DramaTimeline).where(
-            DramaTimeline.project_id == project.id, DramaTimeline.episode_id == episode_id
+            DramaTimeline.project_id == ZhuanJuXiangMu.id, DramaTimeline.episode_id == episode_id
         )
     ).scalar_one_or_none()
-    if timeline is None:
+    if ShiJianXian is None:
         return {"episode_id": episode_id, "items": [], "duration_ms": 0, "status": "draft"}
-    items = timeline.items or []
+    items = ShiJianXian.items or []
     return {
-        "id": timeline.id,
+        "id": ShiJianXian.id,
         "episode_id": episode_id,
         "items": items,
         "duration_ms": sum(int(i.get("duration_ms") or 0) for i in items),
-        "status": timeline.status,
+        "status": ShiJianXian.status,
     }
 
 
 def export_episode(
     db: Session, user: User, project_id: int, episode_id: int
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    timeline = get_timeline(db, user, project_id, episode_id)
-    items = timeline["items"]
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    ShiJianXian = get_timeline(db, user, project_id, episode_id)
+    items = ShiJianXian["items"]
     if not items:
         raise param_error("时间线为空，请先组装时间线")
     ffmpeg = shutil.which("ffmpeg")
@@ -1190,6 +1195,7 @@ def export_episode(
         raise AppError(50001, "服务器未安装 ffmpeg，暂不能导出", http_status=503)
 
     paths: list[Path] = []
+    # 导出只处理本地 /static 文件；以后接 OSS/CDN，要么先下载到本地，要么改成对象存储侧合成。
     for item in items:
         url = str(item.get("url") or "")
         if not url.startswith("/static/"):
@@ -1211,6 +1217,8 @@ def export_episode(
         for path in paths:
             fh.write(f"file '{path.as_posix()}'\n")
     try:
+        # 这里强制重编码成 H.264/AAC，而不是 -c copy：不同镜头的分辨率/编码可能不一致，
+        # 直接拷流很容易花屏或音画不同步，导出成片宁可多花一点时间。
         proc = subprocess.run(
             [
                 ffmpeg,
@@ -1244,28 +1252,28 @@ def export_episode(
         raise AppError(50001, "导出失败", http_status=502, data={"detail": detail})
 
     url = f"/static/uploads/derived/drama/{day}/{out_path.name}"
-    duration_ms = timeline["duration_ms"]
-    now = _now()
+    duration_ms = ShiJianXian["duration_ms"]
+    DangQianShiJian = _now()
     export = DramaExport(
-        project_id=project.id,
+        project_id=ZhuanJuXiangMu.id,
         episode_id=episode_id,
         url=url,
         duration_ms=duration_ms,
         size_bytes=out_path.stat().st_size,
         status="succeeded",
-        created_at=now,
+        created_at=DangQianShiJian,
     )
     db.add(export)
     timeline_row = db.execute(
         select(DramaTimeline).where(
-            DramaTimeline.project_id == project.id, DramaTimeline.episode_id == episode_id
+            DramaTimeline.project_id == ZhuanJuXiangMu.id, DramaTimeline.episode_id == episode_id
         )
     ).scalar_one_or_none()
     if timeline_row:
         timeline_row.status = "exported"
-        timeline_row.updated_at = now
-    project.status = "done"
-    project.updated_at = now
+        timeline_row.updated_at = DangQianShiJian
+    ZhuanJuXiangMu.status = "done"
+    ZhuanJuXiangMu.updated_at = DangQianShiJian
     db.commit()
     db.refresh(export)
     return export_to_dict(export)
@@ -1285,10 +1293,10 @@ def export_to_dict(e: DramaExport) -> dict[str, Any]:
 
 
 def list_exports(db: Session, user: User, project_id: int) -> list[dict[str, Any]]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     rows = db.execute(
         select(DramaExport)
-        .where(DramaExport.project_id == project.id)
+        .where(DramaExport.project_id == ZhuanJuXiangMu.id)
         .order_by(DramaExport.id.desc())
     ).scalars()
     return [export_to_dict(e) for e in rows]
@@ -1298,37 +1306,37 @@ def list_exports(db: Session, user: User, project_id: int) -> list[dict[str, Any
 
 
 def estimate_project(db: Session, user: User, project_id: int) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    shots = list(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JingTouLieBiao = list(
         db.execute(
             select(DramaShot)
-            .where(DramaShot.project_id == project.id, DramaShot.status != "done")
+            .where(DramaShot.project_id == ZhuanJuXiangMu.id, DramaShot.status != "done")
             .order_by(DramaShot.id)
         ).scalars()
     )
-    if not shots:
-        shots = list(
-            db.execute(select(DramaShot).where(DramaShot.project_id == project.id)).scalars()
+    if not JingTouLieBiao:
+        JingTouLieBiao = list(
+            db.execute(select(DramaShot).where(DramaShot.project_id == ZhuanJuXiangMu.id)).scalars()
         )
     total = 0
     per_shot = 0
-    for shot in shots[:1]:
-        model = _video_model(db, project, shot)
+    for JingTou in JingTouLieBiao[:1]:
+        MoXing = _video_model(db, ZhuanJuXiangMu, JingTou)
         params = {
-            "prompt": shot.prompt or "镜头",
-            "duration": int(shot.duration_sec or 5),
-            "resolution": project.default_resolution,
-            "aspect_ratio": project.aspect_ratio,
+            "prompt": JingTou.prompt or "镜头",
+            "duration": int(JingTou.duration_sec or 5),
+            "resolution": ZhuanJuXiangMu.default_resolution,
+            "aspect_ratio": ZhuanJuXiangMu.aspect_ratio,
             "has_audio": False,
         }
         try:
-            _, _, breakdown = tasks.estimate(db, model.model_key, params)
+            _, _, breakdown = tasks.estimate(db, MoXing.model_key, params)
             per_shot = breakdown.points
         except AppError:
             per_shot = 0
-    total = per_shot * max(1, len(shots))
+    total = per_shot * max(1, len(JingTouLieBiao))
     return {
-        "shots": len(shots),
+        "shots": len(JingTouLieBiao),
         "per_shot_points": per_shot,
         "min_points": total,
         "max_points": total,
@@ -1343,30 +1351,30 @@ def _balance(db: Session, user_id: int) -> int:
 
 
 def overview(db: Session, user: User, project_id: int) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    episodes = list(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JuJiLieBiao = list(
         db.execute(
             select(DramaEpisode)
-            .where(DramaEpisode.project_id == project.id, DramaEpisode.is_deleted == 0)
+            .where(DramaEpisode.project_id == ZhuanJuXiangMu.id, DramaEpisode.is_deleted == 0)
             .order_by(DramaEpisode.episode_no)
         ).scalars()
     )
-    shots = list(
-        db.execute(select(DramaShot).where(DramaShot.project_id == project.id)).scalars()
+    JingTouLieBiao = list(
+        db.execute(select(DramaShot).where(DramaShot.project_id == ZhuanJuXiangMu.id)).scalars()
     )
-    assets = list(
-        db.execute(select(DramaAsset).where(DramaAsset.project_id == project.id)).scalars()
+    ZiChanLieBiao = list(
+        db.execute(select(DramaAsset).where(DramaAsset.project_id == ZhuanJuXiangMu.id)).scalars()
     )
     exports = db.execute(
         select(func.count())
         .select_from(DramaExport)
-        .where(DramaExport.project_id == project.id, DramaExport.status == "succeeded")
+        .where(DramaExport.project_id == ZhuanJuXiangMu.id, DramaExport.status == "succeeded")
     ).scalar_one()
-    done_shots = sum(1 for s in shots if s.status == "done")
-    confirmed_shots = sum(1 for s in shots if s.confirm_status == "confirmed")
-    parsed = bool(episodes) and all(e.parse_status == "succeeded" for e in episodes)
-    approved = bool(episodes) and all(e.review_status == "approved" for e in episodes)
-    storyboard_ready = bool(shots) and all(e.storyboard_status == "confirmed" for e in episodes)
+    done_shots = sum(1 for s in JingTouLieBiao if s.status == "done")
+    confirmed_shots = sum(1 for s in JingTouLieBiao if s.confirm_status == "confirmed")
+    parsed = bool(JuJiLieBiao) and all(e.parse_status == "succeeded" for e in JuJiLieBiao)
+    approved = bool(JuJiLieBiao) and all(e.review_status == "approved" for e in JuJiLieBiao)
+    storyboard_ready = bool(JingTouLieBiao) and all(e.storyboard_status == "confirmed" for e in JuJiLieBiao)
 
     def step_status(done: bool, started: bool = False) -> str:
         if done:
@@ -1377,31 +1385,31 @@ def overview(db: Session, user: User, project_id: int) -> dict[str, Any]:
         {
             "key": "script",
             "name": "剧本设定",
-            "status": step_status(parsed, bool(episodes)),
-            "stats": {"episodes": len(episodes), "approved": approved},
+            "status": step_status(parsed, bool(JuJiLieBiao)),
+            "stats": {"episodes": len(JuJiLieBiao), "approved": approved},
             "hint": "解析剧本 → 分集审阅",
         },
         {
             "key": "assets",
             "name": "资产设定",
-            "status": step_status(bool(assets), False),
+            "status": step_status(bool(ZiChanLieBiao), False),
             "stats": {
-                "total": len(assets),
-                "characters": sum(1 for a in assets if a.asset_type == "character"),
-                "props": sum(1 for a in assets if a.asset_type == "prop"),
-                "scenes": sum(1 for a in assets if a.asset_type == "scene"),
+                "total": len(ZiChanLieBiao),
+                "characters": sum(1 for a in ZiChanLieBiao if a.asset_type == "character"),
+                "props": sum(1 for a in ZiChanLieBiao if a.asset_type == "prop"),
+                "scenes": sum(1 for a in ZiChanLieBiao if a.asset_type == "scene"),
             },
             "hint": "至少创建 1 个角色 / 道具 / 场景",
         },
         {
             "key": "storyboard",
             "name": "分镜设计",
-            "status": step_status(storyboard_ready, bool(shots)),
+            "status": step_status(storyboard_ready, bool(JingTouLieBiao)),
             "stats": {
-                "shots": len(shots),
+                "shots": len(JingTouLieBiao),
                 "confirmed": confirmed_shots,
                 "episodes_confirmed": sum(
-                    1 for e in episodes if e.storyboard_status == "confirmed"
+                    1 for e in JuJiLieBiao if e.storyboard_status == "confirmed"
                 ),
             },
             "hint": "确认分镜后进入制作",
@@ -1409,23 +1417,23 @@ def overview(db: Session, user: User, project_id: int) -> dict[str, Any]:
         {
             "key": "production",
             "name": "制作剪辑",
-            "status": step_status(bool(shots) and done_shots == len(shots), done_shots > 0),
-            "stats": {"done": done_shots, "total": len(shots), "exports": int(exports)},
+            "status": step_status(bool(JingTouLieBiao) and done_shots == len(JingTouLieBiao), done_shots > 0),
+            "stats": {"done": done_shots, "total": len(JingTouLieBiao), "exports": int(exports)},
             "hint": "逐镜生成 → 时间线 → 导出",
         },
     ]
     return {
-        "project": project_to_dict(project, counts=_project_counts(db, project.id)),
+        "project": project_to_dict(ZhuanJuXiangMu, counts=_project_counts(db, ZhuanJuXiangMu.id)),
         "steps": steps,
-        "episodes": [episode_to_dict(e) for e in episodes],
+        "episodes": [episode_to_dict(e) for e in JuJiLieBiao],
     }
 
 
 def pipeline_state(db: Session, user: User, project_id: int) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     run = db.execute(
         select(DramaPipelineRun)
-        .where(DramaPipelineRun.project_id == project.id)
+        .where(DramaPipelineRun.project_id == ZhuanJuXiangMu.id)
         .order_by(DramaPipelineRun.id.desc())
         .limit(1)
     ).scalar_one_or_none()
@@ -1464,81 +1472,81 @@ def pipeline_state(db: Session, user: User, project_id: int) -> dict[str, Any]:
 
 
 def start_pipeline(db: Session, user: User, project_id: int, mode: str = "auto_gate") -> dict[str, Any]:
-    project = get_project(db, user, project_id)
-    episodes = list(
+    ZhuanJuXiangMu = get_project(db, user, project_id)
+    JuJiLieBiao = list(
         db.execute(
             select(DramaEpisode).where(
-                DramaEpisode.project_id == project.id, DramaEpisode.is_deleted == 0
+                DramaEpisode.project_id == ZhuanJuXiangMu.id, DramaEpisode.is_deleted == 0
             )
         ).scalars()
     )
-    if not episodes:
+    if not JuJiLieBiao:
         raise param_error("请先导入剧本再启动解析")
-    # 取消旧的运行实例
+    # 一个项目同时只保留一条有效流水线；用户重新点“开始”时，旧的运行实例直接取消，避免两套步骤并行推进。
     db.query(DramaPipelineRun).filter(
-        DramaPipelineRun.project_id == project.id,
+        DramaPipelineRun.project_id == ZhuanJuXiangMu.id,
         DramaPipelineRun.status.in_(["running", "awaiting_review", "paused"]),
     ).update({"status": "canceled", "updated_at": _now()})
-    now = _now()
+    DangQianShiJian = _now()
     run = DramaPipelineRun(
-        project_id=project.id,
+        project_id=ZhuanJuXiangMu.id,
         space_id=0,
         user_id=user.id,
         mode=mode if mode in ("auto", "auto_gate") else "auto_gate",
         status="running",
         current_step="script_parse",
-        started_at=now,
-        created_at=now,
-        updated_at=now,
+        started_at=DangQianShiJian,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
     db.add(run)
     db.flush()
     parse_step = DramaPipelineStep(
         run_id=run.id,
-        project_id=project.id,
+        project_id=ZhuanJuXiangMu.id,
         step_key="script_parse",
         step_name="剧本解析",
         status="running",
         attempt=1,
-        started_at=now,
-        created_at=now,
-        updated_at=now,
+        started_at=DangQianShiJian,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
     db.add(parse_step)
     db.flush()
-    result = parse_project(db, user, project.id)
+    JieGuo = parse_project(db, user, ZhuanJuXiangMu.id)
     parse_step.status = "succeeded"
     parse_step.finished_at = _now()
     parse_step.updated_at = parse_step.finished_at
     story_step = DramaPipelineStep(
         run_id=run.id,
-        project_id=project.id,
+        project_id=ZhuanJuXiangMu.id,
         step_key="storyboard",
         step_name="分镜设计",
         status="awaiting_review",
         depends_on=[parse_step.id],
         attempt=1,
-        started_at=now,
-        created_at=now,
-        updated_at=now,
+        started_at=DangQianShiJian,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
     db.add(story_step)
     run.status = "awaiting_review" if run.mode == "auto_gate" else "running"
     run.current_step = "storyboard"
     run.updated_at = _now()
     db.commit()
-    state = pipeline_state(db, user, project.id)
-    state["parse"] = result
+    state = pipeline_state(db, user, ZhuanJuXiangMu.id)
+    state["parse"] = JieGuo
     return state
 
 
 def approve_pipeline_step(
     db: Session, user: User, project_id: int, step_key: str
 ) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     run = db.execute(
         select(DramaPipelineRun)
-        .where(DramaPipelineRun.project_id == project.id)
+        .where(DramaPipelineRun.project_id == ZhuanJuXiangMu.id)
         .order_by(DramaPipelineRun.id.desc())
         .limit(1)
     ).scalar_one_or_none()
@@ -1557,7 +1565,7 @@ def approve_pipeline_step(
     if step_key == "storyboard":
         next_step = DramaPipelineStep(
             run_id=run.id,
-            project_id=project.id,
+            project_id=ZhuanJuXiangMu.id,
             step_key="shot_video",
             step_name="逐镜视频生成",
             status="pending",
@@ -1570,15 +1578,15 @@ def approve_pipeline_step(
         run.status = "running"
     run.updated_at = _now()
     db.commit()
-    return pipeline_state(db, user, project.id)
+    return pipeline_state(db, user, ZhuanJuXiangMu.id)
 
 
 def cancel_pipeline(db: Session, user: User, project_id: int) -> dict[str, Any]:
-    project = get_project(db, user, project_id)
+    ZhuanJuXiangMu = get_project(db, user, project_id)
     run = db.execute(
         select(DramaPipelineRun)
         .where(
-            DramaPipelineRun.project_id == project.id,
+            DramaPipelineRun.project_id == ZhuanJuXiangMu.id,
             DramaPipelineRun.status.in_(["running", "awaiting_review", "paused"]),
         )
         .order_by(DramaPipelineRun.id.desc())
@@ -1593,4 +1601,4 @@ def cancel_pipeline(db: Session, user: User, project_id: int) -> dict[str, Any]:
             DramaPipelineStep.status.in_(["pending", "queued", "running", "awaiting_review"]),
         ).update({"status": "canceled", "updated_at": _now()})
         db.commit()
-    return pipeline_state(db, user, project.id)
+    return pipeline_state(db, user, ZhuanJuXiangMu.id)
