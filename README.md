@@ -73,11 +73,8 @@ project/
 ## Git 工作流
 
 - 仓库已初始化，主分支 `main`；当前基线 commit：`init: M0-M5 baseline`（`8719cf1`）。
-- 远端未配置：拿到仓库地址后执行一次
-  ```powershell
-  git remote add origin <remote-url>
-  git push -u origin main
-  ```
+- 远端：`origin` → `https://github.com/JavaRookie11/zhiji.git`，`main` 已推送到 `origin/main`。
+- 换机器/重新克隆后，用 `git push` 前先配好 GitHub 登录（浏览器授权、SSH 或 credential helper）；不要把 token 写进仓库。
 - 之后每完成一个模块就提交并推送一次；commit message 保持短句：
   - `refactor: billing 拼音命名`
   - `refactor: tasks 拼音命名`
