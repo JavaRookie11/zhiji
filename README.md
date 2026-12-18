@@ -70,6 +70,23 @@ project/
 `TASK_RUNNER=thread` 时不启 Celery 也能跑通任务闭环（API 进程内起线程轮询）；
 部署环境用 `TASK_RUNNER=celery`，由 `worker/` 消费。
 
+## Git 工作流
+
+- 仓库已初始化，主分支 `main`；当前基线 commit：`init: M0-M5 baseline`（`8719cf1`）。
+- 远端未配置：拿到仓库地址后执行一次
+  ```powershell
+  git remote add origin <remote-url>
+  git push -u origin main
+  ```
+- 之后每完成一个模块就提交并推送一次；commit message 保持短句：
+  - `refactor: billing 拼音命名`
+  - `refactor: tasks 拼音命名`
+  - `refactor: redraw 拼音命名`
+  - `feat: drama 导出`
+  - `fix: 支付回调重复`
+- `.gitignore` 已排除 `.env`、`secrets/`、`*.pem`、`*.key`、`.venv/`、`node_modules/`、`.nuxt/`、`.e2e/`、`api/app/static/uploads/`、`data/`、日志。
+- 不要把真实密钥、上传素材、测试截图提交进 Git。
+
 ## 验收
 
 ```powershell
