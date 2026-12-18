@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.pytest_cache/
+
+# Node
+node_modules/
+.nuxt/
+.output/
+.buildcheck/
+dist/
+
+# 验收截图与下载产物
+.e2e/
+
+# 运行时上传 / 图像与视频处理产物
+api/app/static/uploads/
+
+# 本地数据
+data/
+*.log
+
+# 密钥与本地环境
+secrets/
+*.pem
+*.key
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.tmp

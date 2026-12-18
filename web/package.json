@@ -1,0 +1,15 @@
+{
+  "name": "m0-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev --host 127.0.0.1 --port 3000",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "test:e2e": "node scripts/e2e.mjs"
+  },
+  "dependencies": {
+    "nuxt": "^3.21.11"
+  }
+}

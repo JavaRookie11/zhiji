@@ -1,0 +1,30 @@
+[project]
+name = "aidrama-api"
+version = "0.1.0"
+description = "AI 短剧创作平台 — 后端 API / Worker（M0 底座）"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "sqlalchemy>=2.0.30",
+    "pymysql>=1.1.1",
+    "cryptography>=42.0.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "pyjwt>=2.9.0",
+    "bcrypt>=4.2.0",
+    "redis>=5.0.0",
+    "celery>=5.4.0",
+    "httpx>=0.27.0",
+    "python-multipart>=0.0.9",
+    "pillow>=11.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

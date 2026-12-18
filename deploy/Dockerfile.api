@@ -1,0 +1,23 @@
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app/api
+
+WORKDIR /app
+
+# 视频后处理需要 ffmpeg（增强 / 去字幕 / 重拍）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+# 依赖带 hash 锁定（uv export 生成），先装依赖再拷代码，改代码不用重装
+COPY api/requirements.txt /app/api/requirements.txt
+RUN pip install --no-cache-dir -r /app/api/requirements.txt
+
+COPY api /app/api
+COPY worker /app/worker
+COPY db /app/db
+
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--app-dir", "/app/api", "--host", "0.0.0.0", "--port", "8000"]
