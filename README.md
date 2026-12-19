@@ -75,12 +75,12 @@ project/
 - 仓库已初始化，主分支 `main`；当前基线 commit：`init: M0-M5 baseline`（`8719cf1`）。
 - 远端：`origin` → `https://github.com/JavaRookie11/zhiji.git`，`main` 已推送到 `origin/main`。
 - 换机器/重新克隆后，用 `git push` 前先配好 GitHub 登录（浏览器授权、SSH 或 credential helper）；不要把 token 写进仓库。
-- 之后每完成一个模块就提交并推送一次；commit message 保持短句：
-  - `refactor: billing 拼音命名`
-  - `refactor: tasks 拼音命名`
-  - `refactor: redraw 拼音命名`
-  - `feat: drama 导出`
-  - `fix: 支付回调重复`
+- 之后每完成一个有功能/行为变化的模块就提交并推送一次；commit message 写清具体改动：
+  - `feat: 画布支持节点拖线连接`
+  - `fix: 支付回调重复处理`
+  - `feat: 转绘支持资产替换`
+  - `refactor: 画布服务变量与注释整理`
+- **只改变量命名/注释、不改逻辑的整理不单独 commit、不单独 push**；先留在本地工作区，等下一次有功能或修复时一起提交，避免历史里全是命名迁移。
 - `.gitignore` 已排除 `.env`、`secrets/`、`*.pem`、`*.key`、`.venv/`、`node_modules/`、`.nuxt/`、`.e2e/`、`api/app/static/uploads/`、`data/`、日志。
 - 不要把真实密钥、上传素材、测试截图提交进 Git。
 
