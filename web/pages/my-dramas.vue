@@ -6,25 +6,27 @@ definePageMeta({ middleware: 'auth' })
 
 const api = useDramaApi()
 const router = useRouter()
+const { toast } = useToast()
 
-const projects = ref<DramaProject[]>([])
-const loading = ref(false)
-const errorMsg = ref('')
-const okMsg = ref('')
-const keyword = ref('')
+const XiangMuLieBiao = ref<DramaProject[]>([])
+const JiaZaiZhong = ref(false)
+const CuoWuXinXi = ref('')
+const GuanJianCi = ref('')
 
-const showCreate = ref(false)
-const creating = ref(false)
-const formError = ref('')
-const models = ref<DramaModel[]>([])
-const scriptSource = ref<'upload' | 'range'>('upload')
-const scriptText = ref('')
-const scriptFileName = ref('')
-const rangeStart = ref('')
-const rangeEnd = ref('')
-const maxShot30 = ref(true)
+const ChuangJianKuang = ref(false)
+const ChuangJianZhong = ref(false)
+const BiaoDanCuoWu = ref('')
+const MoXingLieBiao = ref<DramaModel[]>([])
+const JiaoBenLaiYuan = ref<'upload' | 'range'>('upload')
+const JiaoBenWenBen = ref('')
+const JiaoBenWenJianMing = ref('')
+const JiShuQiShi = ref('')
+const JiShuJieShu = ref('')
+const DanJingShangXian30 = ref(true)
+const ChuangJianMianBan = ref<HTMLElement | null>(null)
+const MingChengCuoWu = ref('')
 
-const form = reactive({
+const BiaoDan = reactive({
   name: '',
   style: 'realistic',
   aspect_ratio: '9:16',
@@ -35,6 +37,25 @@ const form = reactive({
   world_name: '',
   world_desc: '',
   style_ref: ''
+})
+
+// 新建弹窗：Esc 关闭、打开聚焦项目名、填过内容先确认、提交中不可关
+const {
+  confirming: ChuangJianQueRen,
+  requestClose: qingQiuGuanBi,
+  forceClose: qiangZhiGuanBi,
+  cancelConfirm: quXiaoQueRen
+} = useDialog({
+  open: ChuangJianKuang,
+  panel: ChuangJianMianBan,
+  busy: ChuangJianZhong,
+  onClose: () => { ChuangJianKuang.value = false },
+  isDirty: () =>
+    !!BiaoDan.name.trim() ||
+    !!JiaoBenWenBen.value.trim() ||
+    !!BiaoDan.world_name.trim() ||
+    !!BiaoDan.world_desc.trim() ||
+    !!BiaoDan.style_ref.trim()
 })
 
 const STYLES = [
@@ -54,58 +75,61 @@ const DURATION_MODES = [
   { value: 'ai_decide', label: '由 AI 按内容决定' }
 ]
 
-const currentModel = computed(() => models.value.find((m) => m.id === form.default_video_model_id) || null)
-const resolutionOptions = computed(() => {
-  const caps = currentModel.value?.capabilities || {}
+const DangQianMoXing = computed(() => MoXingLieBiao.value.find((m) => m.id === BiaoDan.default_video_model_id) || null)
+const FenBianLvXuanXiang = computed(() => {
+  const caps = DangQianMoXing.value?.capabilities || {}
   const list = caps.resolution_options || []
   return Array.isArray(list) && list.length ? list.map(String) : ['720P']
 })
 
 watch(
-  () => form.default_video_model_id,
+  () => BiaoDan.default_video_model_id,
   () => {
-    if (!resolutionOptions.value.includes(form.default_resolution)) {
-      form.default_resolution = resolutionOptions.value[0] || '720P'
+    if (!FenBianLvXuanXiang.value.includes(BiaoDan.default_resolution)) {
+      BiaoDan.default_resolution = FenBianLvXuanXiang.value[0] || '720P'
     }
   }
 )
 
 async function load() {
-  loading.value = true
-  errorMsg.value = ''
+  JiaZaiZhong.value = true
+  CuoWuXinXi.value = ''
   try {
-    const data = await api.listProjects(keyword.value.trim() || undefined)
-    projects.value = data.items || []
+    // 搜索词为空就不传，后端按“全部项目”返回；保留 data.items 兜底，避免接口空数组时模板报错。
+    const data = await api.listProjects(GuanJianCi.value.trim() || undefined)
+    XiangMuLieBiao.value = data.items || []
   } catch (e) {
-    errorMsg.value = errText(e)
+    CuoWuXinXi.value = errText(e)
   } finally {
-    loading.value = false
+    JiaZaiZhong.value = false
   }
 }
 
 async function openCreate() {
-  form.name = ''
-  form.style = 'realistic'
-  form.aspect_ratio = '9:16'
-  form.duration_mode = 'auto'
-  form.default_video_model_id = null
-  form.default_resolution = '720P'
-  form.world_name = ''
-  form.world_desc = ''
-  form.style_ref = ''
-  scriptSource.value = 'upload'
-  scriptText.value = ''
-  scriptFileName.value = ''
-  formError.value = ''
-  maxShot30.value = true
-  showCreate.value = true
+  BiaoDan.name = ''
+  BiaoDan.style = 'realistic'
+  BiaoDan.aspect_ratio = '9:16'
+  BiaoDan.duration_mode = 'auto'
+  BiaoDan.default_video_model_id = null
+  BiaoDan.default_resolution = '720P'
+  BiaoDan.world_name = ''
+  BiaoDan.world_desc = ''
+  BiaoDan.style_ref = ''
+  JiaoBenLaiYuan.value = 'upload'
+  JiaoBenWenBen.value = ''
+  JiaoBenWenJianMing.value = ''
+  BiaoDanCuoWu.value = ''
+  MingChengCuoWu.value = ''
+  DanJingShangXian30.value = true
+  ChuangJianKuang.value = true
   try {
-    models.value = await api.videoModels()
-    if (models.value.length && !form.default_video_model_id) {
-      form.default_video_model_id = models.value[0].id
+    // 模型列表弹窗打开时再拉，避免首页多一次请求；拉不到也不影响建项目，用户可以先建再选模型。
+    MoXingLieBiao.value = await api.videoModels()
+    if (MoXingLieBiao.value.length && !BiaoDan.default_video_model_id) {
+      BiaoDan.default_video_model_id = MoXingLieBiao.value[0].id
     }
   } catch {
-    models.value = []
+    MoXingLieBiao.value = []
   }
 }
 
@@ -113,55 +137,58 @@ function onFile(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
+  // 剧本是纯文本，10MB 已经够几十万字；超过这个大小基本是传错文件，先在本地拦掉。
   if (file.size > 10 * 1024 * 1024) {
-    formError.value = '剧本文本文件不能超过 10MB'
+    BiaoDanCuoWu.value = '剧本文本文件不能超过 10MB'
     return
   }
   const reader = new FileReader()
   reader.onload = () => {
-    scriptText.value = String(reader.result || '')
-    scriptFileName.value = file.name
+    JiaoBenWenBen.value = String(reader.result || '')
+    JiaoBenWenJianMing.value = file.name
   }
   reader.readAsText(file, 'utf-8')
 }
 
 async function submitCreate() {
-  if (creating.value) return
-  formError.value = ''
-  const name = form.name.trim()
+  if (ChuangJianZhong.value) return
+  BiaoDanCuoWu.value = ''
+  MingChengCuoWu.value = ''
+  const name = BiaoDan.name.trim()
   if (!name) {
-    formError.value = '请填写项目名称'
+    MingChengCuoWu.value = '请填写项目名称'
     return
   }
-  creating.value = true
+  ChuangJianZhong.value = true
   try {
+    // 先建项目、再导剧本；导入失败时项目本身会留下，用户可以在项目台重新导入，不至于整次创建白填。
     const project = await api.createProject({
       name,
-      style: form.style,
-      aspect_ratio: form.aspect_ratio,
-      duration_mode: form.duration_mode,
-      duration_value: form.duration_value,
-      max_shot_seconds: maxShot30.value ? 30 : 10,
-      default_video_model_id: form.default_video_model_id,
-      default_resolution: form.default_resolution,
-      script_source: scriptSource.value,
+      style: BiaoDan.style,
+      aspect_ratio: BiaoDan.aspect_ratio,
+      duration_mode: BiaoDan.duration_mode,
+      duration_value: BiaoDan.duration_value,
+      max_shot_seconds: DanJingShangXian30.value ? 30 : 10,
+      default_video_model_id: BiaoDan.default_video_model_id,
+      default_resolution: BiaoDan.default_resolution,
+      script_source: JiaoBenLaiYuan.value,
       episode_range:
-        scriptSource.value === 'range' && (rangeStart.value || rangeEnd.value)
-          ? `${rangeStart.value || '1'}-${rangeEnd.value || '?'}`
+        JiaoBenLaiYuan.value === 'range' && (JiShuQiShi.value || JiShuJieShu.value)
+          ? `${JiShuQiShi.value || '1'}-${JiShuJieShu.value || '?'}`
           : null,
-      world_name: form.world_name.trim() || null,
-      world_desc: form.world_desc.trim() || null,
-      style_ref: form.style_ref.trim() || null
+      world_name: BiaoDan.world_name.trim() || null,
+      world_desc: BiaoDan.world_desc.trim() || null,
+      style_ref: BiaoDan.style_ref.trim() || null
     })
-    if (scriptText.value.trim()) {
-      await api.importScript(project.id, scriptText.value, true)
+    if (JiaoBenWenBen.value.trim()) {
+      await api.importScript(project.id, JiaoBenWenBen.value, true)
     }
-    showCreate.value = false
+    ChuangJianKuang.value = false
     await router.push('/drama/' + project.id)
   } catch (e) {
-    formError.value = errText(e)
+    BiaoDanCuoWu.value = errText(e)
   } finally {
-    creating.value = false
+    ChuangJianZhong.value = false
   }
 }
 
@@ -173,10 +200,10 @@ async function removeProject(p: DramaProject) {
   if (!confirm('确认删除「' + p.name + '」？')) return
   try {
     await api.deleteProject(p.id)
-    projects.value = projects.value.filter((x) => x.id !== p.id)
-    okMsg.value = '项目已删除'
+    XiangMuLieBiao.value = XiangMuLieBiao.value.filter((x) => x.id !== p.id)
+    toast('项目已删除')
   } catch (e) {
-    errorMsg.value = errText(e)
+    CuoWuXinXi.value = errText(e)
   }
 }
 
@@ -191,25 +218,25 @@ onMounted(load)
         <div class="muted small">从剧本到成片：剧本解析 → 资产设定 → 分镜设计 → 制作剪辑</div>
       </div>
       <div class="head-right">
-        <input v-model="keyword" class="input search" type="search" placeholder="搜索项目" @input="load" >
+        <input v-model="GuanJianCi" class="input search" type="search" placeholder="搜索项目" @input="load" >
         <button class="btn btn-primary" data-testid="drama-new" @click="openCreate">新建项目</button>
       </div>
     </header>
 
-    <div class="msg-wrap">
-      <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-      <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
-    </div>
+    <ErrorState v-if="CuoWuXinXi && !JiaZaiZhong" :message="CuoWuXinXi" @retry="load" />
 
-    <div v-if="loading" class="card empty">加载中…</div>
-    <section v-else-if="!projects.length" class="card empty-state">
-      <div class="empty-title">开始你的第一部 AI 短剧</div>
-      <div class="muted small">新建项目后粘贴剧本，一键解析分集与分镜，再逐镜生成成片</div>
+    <SkeletonList v-if="JiaZaiZhong" variant="cards" :count="6" />
+    <EmptyState
+      v-else-if="!CuoWuXinXi && !XiangMuLieBiao.length"
+      icon="▤"
+      title="开始你的第一部 AI 短剧"
+      desc="新建项目后粘贴剧本，一键解析分集与分镜，再逐镜生成成片。"
+    >
       <button class="btn btn-primary" data-testid="drama-empty-new" @click="openCreate">新建项目</button>
-    </section>
+    </EmptyState>
 
-    <div v-else class="proj-grid">
-      <article v-for="p in projects" :key="p.id" class="card proj-card" data-testid="drama-card" :data-project-id="p.id">
+    <div v-else-if="!CuoWuXinXi" class="proj-grid">
+      <article v-for="p in XiangMuLieBiao" :key="p.id" class="card proj-card" data-testid="drama-card" :data-project-id="p.id">
         <div class="cover">
           <img v-if="p.cover_url" :src="p.cover_url" alt="" >
           <div v-else class="cover-fallback">{{ p.name.slice(0, 4) }}</div>
@@ -229,13 +256,23 @@ onMounted(load)
       </article>
     </div>
 
-    <div v-if="showCreate" class="mask" data-testid="drama-create-modal">
-      <div class="panel">
+    <div v-if="ChuangJianKuang" class="mask" data-testid="drama-create-modal" @click.self="qingQiuGuanBi()">
+      <div ref="ChuangJianMianBan" class="panel" role="dialog" aria-modal="true" aria-label="新建一键成片项目">
         <h3 class="panel-title">新建一键成片项目</h3>
 
         <div class="field">
-          <label class="label">项目名称（{{ form.name.length }}/40）</label>
-          <input v-model="form.name" class="input" maxlength="40" data-testid="drama-name" placeholder="例如：雪夜追踪">
+          <label class="label" for="drama-name">项目名称（{{ BiaoDan.name.length }}/40）</label>
+          <input
+            id="drama-name"
+            v-model="BiaoDan.name"
+            class="input"
+            maxlength="40"
+            data-autofocus
+            data-testid="drama-name"
+            placeholder="例如：雪夜追踪"
+            @keydown.enter.prevent="submitCreate"
+          >
+          <div v-if="MingChengCuoWu" class="field-error">{{ MingChengCuoWu }}</div>
         </div>
 
         <div class="field">
@@ -245,8 +282,8 @@ onMounted(load)
               v-for="s in STYLES"
               :key="s.value"
               class="chip"
-              :class="{ on: form.style === s.value }"
-              @click="form.style = s.value"
+              :class="{ on: BiaoDan.style === s.value }"
+              @click="BiaoDan.style = s.value"
             >
               {{ s.label }}
             </button>
@@ -260,8 +297,8 @@ onMounted(load)
               v-for="a in ASPECTS"
               :key="a.value"
               class="chip"
-              :class="{ on: form.aspect_ratio === a.value }"
-              @click="form.aspect_ratio = a.value"
+              :class="{ on: BiaoDan.aspect_ratio === a.value }"
+              @click="BiaoDan.aspect_ratio = a.value"
             >
               {{ a.label }}
             </button>
@@ -275,8 +312,8 @@ onMounted(load)
               v-for="d in DURATION_MODES"
               :key="d.value"
               class="chip"
-              :class="{ on: form.duration_mode === d.value }"
-              @click="form.duration_mode = d.value"
+              :class="{ on: BiaoDan.duration_mode === d.value }"
+              @click="BiaoDan.duration_mode = d.value"
             >
               {{ d.label }}
             </button>
@@ -286,16 +323,16 @@ onMounted(load)
         <div class="field">
           <label class="label">视频模型及分辨率</label>
           <label class="check-row">
-            <input v-model="maxShot30" type="checkbox" >
+            <input v-model="DanJingShangXian30" type="checkbox" >
             单镜时长上限 30 秒
           </label>
           <div class="row">
-            <select v-model.number="form.default_video_model_id" class="select" data-testid="drama-model">
+            <select v-model.number="BiaoDan.default_video_model_id" class="select" data-testid="drama-model">
               <option :value="null">默认视频模型</option>
-              <option v-for="m in models" :key="m.id" :value="m.id">{{ m.display_name }}</option>
+              <option v-for="m in MoXingLieBiao" :key="m.id" :value="m.id">{{ m.display_name }}</option>
             </select>
-            <select v-model="form.default_resolution" class="select" data-testid="drama-resolution">
-              <option v-for="r in resolutionOptions" :key="r" :value="r">{{ r }}</option>
+            <select v-model="BiaoDan.default_resolution" class="select" data-testid="drama-resolution">
+              <option v-for="r in FenBianLvXuanXiang" :key="r" :value="r">{{ r }}</option>
             </select>
           </div>
         </div>
@@ -303,47 +340,53 @@ onMounted(load)
         <div class="field">
           <label class="label">脚本来源</label>
           <div class="chips">
-            <button class="chip" :class="{ on: scriptSource === 'upload' }" @click="scriptSource = 'upload'">本地上传</button>
-            <button class="chip" :class="{ on: scriptSource === 'range' }" @click="scriptSource = 'range'">指定集数范围</button>
+            <button class="chip" :class="{ on: JiaoBenLaiYuan === 'upload' }" @click="JiaoBenLaiYuan = 'upload'">本地上传</button>
+            <button class="chip" :class="{ on: JiaoBenLaiYuan === 'range' }" @click="JiaoBenLaiYuan = 'range'">指定集数范围</button>
           </div>
-          <template v-if="scriptSource === 'upload'">
+          <template v-if="JiaoBenLaiYuan === 'upload'">
             <input class="input file-input" type="file" accept=".txt,.docx,text/plain" @change="onFile" >
             <textarea
-              v-model="scriptText"
+              v-model="JiaoBenWenBen"
               class="textarea"
               rows="5"
               maxlength="200000"
               data-testid="drama-script"
               placeholder="上传 TXT 后会自动填到这里，也可以直接粘贴剧本"
             />
-            <div class="muted small">{{ scriptFileName || '支持 TXT / DOCX（DOCX 需先转 TXT），也可以直接粘贴' }}</div>
+            <div class="muted small">{{ JiaoBenWenJianMing || '支持 TXT / DOCX（DOCX 需先转 TXT），也可以直接粘贴' }}</div>
           </template>
           <template v-else>
             <div class="row">
-              <input v-model="rangeStart" class="input" type="number" min="1" placeholder="起始集" >
+              <input v-model="JiShuQiShi" class="input" type="number" min="1" placeholder="起始集" >
               <span class="muted">—</span>
-              <input v-model="rangeEnd" class="input" type="number" min="1" placeholder="结束集" >
+              <input v-model="JiShuJieShu" class="input" type="number" min="1" placeholder="结束集" >
             </div>
           </template>
         </div>
 
         <div class="field">
           <label class="label">世界设定（可选）</label>
-          <input v-model="form.world_name" class="input" maxlength="40" placeholder="世界名称">
-          <textarea v-model="form.world_desc" class="textarea" rows="2" placeholder="世界描述" />
+          <input v-model="BiaoDan.world_name" class="input" maxlength="40" placeholder="世界名称">
+          <textarea v-model="BiaoDan.world_desc" class="textarea" rows="2" placeholder="世界描述" />
         </div>
 
         <div class="field">
           <label class="label">画风参考（可选）</label>
-          <textarea v-model="form.style_ref" class="textarea" rows="2" maxlength="300" placeholder="一句话描述画风" />
+          <textarea v-model="BiaoDan.style_ref" class="textarea" rows="2" maxlength="300" placeholder="一句话描述画风" />
         </div>
 
-        <div v-if="formError" class="alert alert-error">{{ formError }}</div>
+        <div v-if="BiaoDanCuoWu" class="alert alert-error">{{ BiaoDanCuoWu }}</div>
+
+        <div v-if="ChuangJianQueRen" class="confirm-bar">
+          <span>已填写的内容还没保存，确定关闭？</span>
+          <button class="btn btn-sm btn-ghost" type="button" @click="quXiaoQueRen()">继续编辑</button>
+          <button class="btn btn-sm danger" type="button" @click="qiangZhiGuanBi()">关闭</button>
+        </div>
 
         <div class="panel-foot">
-          <button class="btn btn-sm btn-ghost" @click="showCreate = false">取消</button>
-          <button class="btn btn-sm btn-primary" :disabled="creating" data-testid="drama-create-submit" @click="submitCreate">
-            {{ creating ? '创建中…' : '确认创建并进入工作台' }}
+          <button class="btn btn-sm btn-ghost" :disabled="ChuangJianZhong" @click="qingQiuGuanBi()">取消</button>
+          <button class="btn btn-sm btn-primary" :disabled="ChuangJianZhong" data-testid="drama-create-submit" @click="submitCreate">
+            {{ ChuangJianZhong ? '创建中…' : '确认创建并进入工作台' }}
           </button>
         </div>
       </div>
@@ -374,6 +417,21 @@ onMounted(load)
 .panel { width: 560px; max-width: 100%; max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
 .panel-title { margin: 0 0 16px; font-size: 16px; }
 .panel-foot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.field-error { margin-top: 6px; font-size: 12px; color: #fca5a5; }
+.confirm-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, .35);
+  background: rgba(251, 191, 36, .08);
+  color: #fcd34d;
+  font-size: 12px;
+}
+.confirm-bar span { flex: 1; min-width: 160px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-soft); color: var(--text-dim); font-size: 12px; cursor: pointer; font-family: inherit; }
 .chip.on { border-color: var(--brand-1); color: #dbe2ff; background: rgba(91,108,255,.16); }

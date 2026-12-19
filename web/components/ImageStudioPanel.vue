@@ -55,7 +55,7 @@ const task = ref<TaskItem | null>(null)
 const submitting = ref(false)
 const running = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 
 let pollTimer: any = null
 let estimateTimer: any = null
@@ -145,7 +145,7 @@ async function pollTask(taskNo: string) {
     if (terminal.indexOf(t.status) >= 0) {
       running.value = false
       if (t.status === 'succeeded') {
-        okMsg.value = '生成成功，本次消耗 ' + (t.actual_points != null ? t.actual_points : '?') + ' 积分'
+        toast('生成成功，本次消耗 ' + (t.actual_points != null ? t.actual_points : '?') + ' 积分')
       } else {
         const reason = (t.error && t.error.message) || t.status
         errorMsg.value = '生成失败（' + t.status + '）：' + reason + '。预扣积分已退回，可用积分已恢复。'
@@ -161,7 +161,6 @@ async function pollTask(taskNo: string) {
 
 async function submit() {
   errorMsg.value = ''
-  okMsg.value = ''
   task.value = null
   if (!modelKey.value) {
     errorMsg.value = '请选择模型'
@@ -240,7 +239,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-    <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
+
 
     <div class="studio">
       <div class="studio-form">

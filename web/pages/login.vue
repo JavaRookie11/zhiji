@@ -131,6 +131,7 @@ async function submitSms() {
 
 <template>
   <div class="page-narrow">
+    <NuxtLink to="/" class="back-home" data-testid="login-home">← 返回首页</NuxtLink>
     <div style="text-align: center; margin-bottom: 22px">
       <div style="font-size: 24px; font-weight: 700" class="gradient-text">躬行元跞</div>
       <div class="muted small" style="margin-top: 6px">知几 · AI 短剧创作平台</div>
@@ -190,6 +191,8 @@ async function submitSms() {
 
 <style scoped>
 .tabs { display: flex; gap: 8px; }
+.back-home { display: inline-block; margin-bottom: 14px; font-size: 12px; color: var(--text-dim); text-decoration: none; }
+.back-home:hover { color: var(--text); text-decoration: none; }
 .tab {
   border: 1px solid var(--border);
   background: var(--panel-2);

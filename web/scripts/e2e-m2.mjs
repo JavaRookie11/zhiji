@@ -189,8 +189,8 @@ export async function runM2(ctx) {
 
   // 退出登录
   await evaluate('(() => { const b = document.querySelector("[data-testid=\\"acct-logout\\"]"); if (!b) return false; b.click(); return true })()')
-  await waitFor('location.pathname === "/login"', '退出后回登录页', 15000)
-  check('退出登录清 token 并回登录页', !(await evaluate('localStorage.getItem("m0_access_token")')))
+  await waitFor('location.pathname === "/"', '退出后回首页', 15000)
+  check('退出登录清 token 并回首页', !(await evaluate('localStorage.getItem("m0_access_token")')))
 }
 
 async function setFileInput(cdp, filePath) {

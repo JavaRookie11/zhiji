@@ -41,7 +41,7 @@ const timeline = ref<{ items: DramaTimelineItem[]; duration_ms: number; status?:
 const exportsList = ref<DramaExport[]>([])
 const models = ref<DramaModel[]>([])
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 const loading = ref(false)
 const busy = ref('')
 
@@ -67,10 +67,7 @@ const allShots = computed<DramaShot[]>(() =>
 )
 
 function flash(msg: string) {
-  okMsg.value = msg
-  setTimeout(() => {
-    if (okMsg.value === msg) okMsg.value = ''
-  }, 2600)
+  toast(msg)
 }
 
 function setTab(key: string) {
@@ -454,8 +451,10 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="msg-wrap">
-      <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-      <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
+      <div v-if="errorMsg" class="alert alert-error">
+        <span>{{ errorMsg }}</span>
+        <button class="btn btn-sm btn-ghost" type="button" @click="refreshAll">重试</button>
+      </div>
     </div>
 
     <nav class="wb-tabs">
@@ -471,7 +470,7 @@ onBeforeUnmount(() => {
       </button>
     </nav>
 
-    <div v-if="loading" class="card empty">加载中…</div>
+    <SkeletonList v-if="loading" variant="cards" :count="4" />
 
     <!-- 工作台 -->
     <section v-else-if="tab === 'workbench'" class="steps" data-testid="drama-steps">

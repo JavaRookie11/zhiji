@@ -30,7 +30,7 @@ const qrcode = ref<string | null>(null)
 const pendingOrders = ref<OrderItem[]>([])
 const busy = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 
 async function loadPacks() {
   try {
@@ -50,7 +50,6 @@ async function loadPending() {
 
 async function createOrder(productCode?: string) {
   errorMsg.value = ''
-  okMsg.value = ''
   qrcode.value = null
   order.value = null
   const body: Record<string, any> = productCode
@@ -67,7 +66,7 @@ async function createOrder(productCode?: string) {
     const qr = await request<OrderItem>('/orders/' + created.id + '/wechat/qrcode', { method: 'POST' })
     order.value = qr
     qrcode.value = qr.qrcode_url
-    okMsg.value = '订单已创建，请在 15 分钟内完成支付'
+    toast('订单已创建，请在 15 分钟内完成支付')
     await loadPending()
   } catch (e) {
     errorMsg.value = errText(e)
@@ -90,7 +89,7 @@ async function mockPay() {
     const fresh = await request<OrderItem>('/orders/' + order.value.id)
     order.value = fresh
     qrcode.value = fresh.qrcode_url
-    okMsg.value = '支付成功，积分已到账'
+    toast('支付成功，积分已到账')
     await loadPending()
     emit('paid')
   } catch (e) {
@@ -105,7 +104,7 @@ async function cancelOrder(id: number) {
   errorMsg.value = ''
   try {
     await request('/orders/' + id + '/cancel', { method: 'POST' })
-    okMsg.value = '订单已取消'
+    toast('订单已取消')
     if (order.value && order.value.id === id) {
       order.value = null
       qrcode.value = null
@@ -136,7 +135,6 @@ onMounted(async () => {
     </div>
 
     <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-    <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
 
     <div class="packs">
       <button

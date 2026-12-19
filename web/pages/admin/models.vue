@@ -2,8 +2,10 @@
   <div>
     <AdminRoleNotice />
 
-    <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-    <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
+    <div v-if="errorMsg" class="alert alert-error">
+      <span>{{ errorMsg }}</span>
+      <button v-if="!models.length" class="btn btn-sm btn-ghost" type="button" @click="loadModels">重试</button>
+    </div>
 
     <section class="card">
       <div class="card-head">
@@ -33,8 +35,15 @@
         </div>
       </div>
 
-      <div v-if="loading && !models.length" class="empty">加载中…</div>
-      <div v-else-if="!filteredModels.length" class="empty">没有符合条件的模型</div>
+      <SkeletonList v-if="loading && !models.length" variant="rows" :count="5" />
+      <EmptyState
+        v-else-if="!filteredModels.length"
+        icon="◍"
+        title="没有符合条件的模型"
+        desc="换个能力筛选或清空搜索词再试。"
+      >
+        <button class="btn btn-sm" type="button" @click="resetFilters">清空筛选</button>
+      </EmptyState>
 
       <table v-else class="tbl">
         <thead>
@@ -108,8 +117,13 @@
                     </div>
                   </div>
 
-                  <div v-if="channelLoading" class="empty">通道加载中…</div>
-                  <div v-else-if="!(channelsByModel[m.id] || []).length" class="empty">该模型暂无通道</div>
+                  <SkeletonList v-if="channelLoading" variant="rows" :count="2" />
+                  <EmptyState
+                    v-else-if="!(channelsByModel[m.id] || []).length"
+                    icon="◌"
+                    title="该模型暂无通道"
+                    desc="新建一条通道后，模型才会真正参与调用。"
+                  />
 
                   <table v-else class="tbl inner">
                     <thead>
@@ -166,7 +180,7 @@
     </section>
 
     <!-- 模型弹窗 -->
-    <AdminModal :open="modelModal" :title="modelMode === 'create' ? '新建模型' : '编辑模型'" @close="closeModelModal">
+    <AdminModal :open="modelModal" :title="modelMode === 'create' ? '新建模型' : '编辑模型'" :busy="modelSaving" @close="closeModelModal">
       <div v-if="modelFormError" class="alert alert-error">{{ modelFormError }}</div>
 
       <div v-if="modelMode === 'create'" class="row">
@@ -274,6 +288,7 @@
     <!-- 通道弹窗 -->
     <AdminModal
       :open="channelModal"
+      :busy="channelSaving"
       :title="channelMode === 'create' ? '新建通道' : '编辑通道'"
       @close="closeChannelModal"
     >
@@ -428,10 +443,15 @@ const providers = ref<AdminProvider[]>([])
 const providersError = ref('')
 const loading = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 
 const capabilityFilter = ref('')
 const keyword = ref('')
+
+function resetFilters() {
+  capabilityFilter.value = ''
+  keyword.value = ''
+}
 
 /** 能力下拉：来自实际模型数据，不写死 */
 const capabilityOptions = computed(() => {
@@ -614,13 +634,13 @@ async function submitModel() {
   try {
     if (modelMode.value === 'create') {
       const res = await request<any>('/admin/models', { method: 'POST', body })
-      okMsg.value = '模型已创建：' + (res && res.model_key ? res.model_key : body.model_key)
+      toast('模型已创建：' + (res && res.model_key ? res.model_key : body.model_key))
     } else {
       await request<any>('/admin/models/' + modelForm.id, {
         method: 'PATCH',
         body
       })
-      okMsg.value = '模型已更新'
+      toast('模型已更新')
     }
     modelModal.value = false
     await loadModels()
@@ -772,10 +792,10 @@ async function submitChannel() {
   try {
     if (channelMode.value === 'create') {
       await request<any>('/admin/model-channels', { method: 'POST', body })
-      okMsg.value = '通道已创建'
+      toast('通道已创建')
     } else {
       await request<any>('/admin/model-channels/' + channelForm.id, { method: 'PATCH', body })
-      okMsg.value = '通道已更新'
+      toast('通道已更新')
     }
     channelModal.value = false
     await loadChannels(channelModelId.value)
@@ -868,7 +888,7 @@ function askOfflineModel(m: AdminModel) {
     async () => {
       try {
         await request<any>('/admin/models/' + m.id, { method: 'DELETE' })
-        okMsg.value = '模型已下线：' + m.model_key
+        toast('模型已下线：' + m.model_key)
         await loadModels()
       } catch (e) {
         errorMsg.value = adminErrText(e)
@@ -889,7 +909,7 @@ function askOfflineChannel(m: AdminModel, ch: AdminChannel) {
     async () => {
       try {
         await request<any>('/admin/model-channels/' + ch.id, { method: 'DELETE' })
-        okMsg.value = '通道已下线：' + ch.provider_model_name
+        toast('通道已下线：' + ch.provider_model_name)
         await loadChannels(m.id)
         await loadModels()
       } catch (e) {

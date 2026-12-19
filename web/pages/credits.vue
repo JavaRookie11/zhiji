@@ -71,7 +71,6 @@ const changeType = ref('')
 const loading = ref(false)
 const loadingMore = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
 
 const hasMore = computed(() => nextCursor.value !== null)
 
@@ -138,7 +137,6 @@ function onFilterChange() {
 }
 
 async function refreshAll() {
-  okMsg.value = ''
   errorMsg.value = ''
   await Promise.all([loadBalance(), loadExpiring(), loadTx(true)])
 }
@@ -162,7 +160,6 @@ onMounted(refreshAll)
 
     <div class="msg" data-testid="credits-msg">
       <span v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</span>
-      <span v-else-if="okMsg" class="alert alert-ok">{{ okMsg }}</span>
       <span v-else class="muted small">
         {{ loading ? '加载中…' : '共 ' + txItems.length + ' 条流水' }}
       </span>
@@ -230,8 +227,15 @@ onMounted(refreshAll)
         </div>
       </div>
 
-      <div v-if="loading" class="empty">加载中…</div>
-      <div v-else-if="!txItems.length" class="empty">还没有积分流水记录</div>
+      <SkeletonList v-if="loading" variant="rows" :count="5" />
+      <EmptyState
+        v-else-if="!txItems.length"
+        icon="◎"
+        title="还没有积分流水"
+        desc="充值或发起一次生成后，积分的每一笔变动都会记在这里。"
+      >
+        <NuxtLink to="/packages" class="btn btn-sm btn-primary">去充值</NuxtLink>
+      </EmptyState>
 
       <table v-else class="tbl">
         <thead>

@@ -24,7 +24,7 @@ const hasMore = ref(true)
 const loading = ref(false)
 const busy = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 const payOrder = ref<Order | null>(null)
 
 const pendingNos = computed(() => pending.value.map((o) => o.order_no).join('、'))
@@ -75,7 +75,6 @@ async function refresh() {
 /** 取订单 → 取支付二维码 → 打开支付弹窗。 */
 async function pay(o: Order) {
   errorMsg.value = ''
-  okMsg.value = ''
   busy.value = true
   try {
     const fresh = await billing.getOrder(o.id)
@@ -90,11 +89,10 @@ async function pay(o: Order) {
 
 async function cancel(o: Order) {
   errorMsg.value = ''
-  okMsg.value = ''
   busy.value = true
   try {
     await billing.cancelOrder(o.id)
-    okMsg.value = '订单 ' + o.order_no + ' 已取消'
+    toast('订单 ' + o.order_no + ' 已取消')
     await refresh()
   } catch (e) {
     errorMsg.value = describeOrderError(e)
@@ -104,13 +102,13 @@ async function cancel(o: Order) {
 }
 
 async function onPaid() {
-  okMsg.value = '支付成功，积分 / 订阅已生效'
+  toast('支付成功，积分 / 订阅已生效')
   errorMsg.value = ''
   await refresh()
 }
 
 async function onCancelled() {
-  okMsg.value = '订单已取消'
+  toast('订单已取消')
   errorMsg.value = ''
   await refresh()
 }
@@ -133,8 +131,10 @@ onMounted(async () => {
     </header>
 
     <div class="msg-wrap" data-testid="orders-msg">
-      <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-      <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
+      <div v-if="errorMsg" class="alert alert-error">
+        <span>{{ errorMsg }}</span>
+        <button v-if="!orders.length" class="btn btn-sm btn-ghost" type="button" @click="refresh">重试</button>
+      </div>
     </div>
 
     <div v-if="pending.length" class="pending-hint" data-testid="pending-hint">
@@ -154,8 +154,15 @@ onMounted(async () => {
         <span class="card-sub">共 {{ orders.length }} 条</span>
       </div>
 
-      <div v-if="loading && !orders.length" class="empty">加载中…</div>
-      <div v-else-if="!orders.length" class="empty">还没有订单，去「套餐」页选购吧</div>
+      <SkeletonList v-if="loading && !orders.length" variant="rows" :count="4" />
+      <EmptyState
+        v-else-if="!orders.length"
+        icon="▤"
+        title="还没有订单"
+        desc="去「套餐」页订阅会员或按积分充值，订单会出现在这里。"
+      >
+        <NuxtLink to="/packages" class="btn btn-sm btn-primary">去选购套餐</NuxtLink>
+      </EmptyState>
       <div v-else class="table-wrap">
         <table class="tbl">
           <thead>

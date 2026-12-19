@@ -135,7 +135,8 @@ export function useAccount() {
       // 登出失败不阻塞本地清理
     }
     clearSession()
-    router.push('/login')
+    // 退出后回公开首页，不要停在登录页；想继续用再从首页点登录。
+    router.push('/')
   }
 
   /** 把改动的字段同步回本地登录态（useAuth 的 user + localStorage 里的 m0_user）。 */

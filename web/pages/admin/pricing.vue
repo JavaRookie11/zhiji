@@ -2,8 +2,10 @@
   <div>
     <AdminRoleNotice />
 
-    <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-    <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
+    <div v-if="errorMsg" class="alert alert-error">
+      <span>{{ errorMsg }}</span>
+      <button v-if="!pricingList.length" class="btn btn-sm btn-ghost" type="button" @click="loadPricing">重试</button>
+    </div>
 
     <section class="card">
       <div class="card-head">
@@ -29,8 +31,15 @@
         </div>
       </div>
 
-      <div v-if="loading && !pricingList.length" class="empty">加载中…</div>
-      <div v-else-if="!pricingList.length" class="empty">暂无计价规则</div>
+      <SkeletonList v-if="loading && !pricingList.length" variant="rows" :count="5" />
+      <EmptyState
+        v-else-if="!pricingList.length"
+        icon="◍"
+        title="暂无计价规则"
+        desc="给模型建一条计价规则，前台才能预估并扣积分。"
+      >
+        <button v-if="canWrite" class="btn btn-sm btn-primary" type="button" @click="openCreatePricing">新建计价</button>
+      </EmptyState>
 
       <table v-else class="tbl">
         <thead>
@@ -83,6 +92,7 @@
     <!-- 新建 / 改价弹窗 -->
     <AdminModal
       :open="pricingModal"
+      :busy="pricingSaving"
       :title="pricingMode === 'create' ? '新建计价' : '改价'"
       width="620px"
       @close="closePricingModal"
@@ -200,8 +210,8 @@
     <!-- 变更历史 -->
     <AdminModal :open="historyModal" title="计价变更历史" width="760px" @close="historyModal = false">
       <div v-if="historyError" class="alert alert-error">{{ historyError }}</div>
-      <div v-if="historyLoading" class="empty">加载中…</div>
-      <div v-else-if="!historyRows.length" class="empty">暂无变更记录</div>
+      <SkeletonList v-if="historyLoading" variant="rows" :count="3" />
+      <EmptyState v-else-if="!historyRows.length" icon="◌" title="暂无变更记录" desc="这条计价规则还没有被改过价。" />
 
       <div v-else class="history-list">
         <div v-for="row in historyRows" :key="row.id" class="history-item">
@@ -303,7 +313,7 @@ const models = ref<AdminModelLite[]>([])
 const pricingList = ref<AdminPricing[]>([])
 const loading = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 const modelFilter = ref('')
 
 /** 计费模式下拉：来自已有计价数据，不写死 */
@@ -559,11 +569,11 @@ async function submitPricing() {
     if (pricingMode.value === 'create') {
       body.model_id = Number(pricingForm.model_id)
       await request<any>('/admin/model-pricing', { method: 'POST', body })
-      okMsg.value = '计价规则已创建'
+      toast('计价规则已创建')
     } else {
       // PATCH：只发要改的字段，reason 用于留痕，必须一并发送。
       await request<any>('/admin/model-pricing/' + pricingForm.id, { method: 'PATCH', body })
-      okMsg.value = '计价规则已更新'
+      toast('计价规则已更新')
     }
     pricingModal.value = false
     await loadPricing()

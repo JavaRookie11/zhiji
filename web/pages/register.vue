@@ -88,6 +88,7 @@ async function submit() {
 
 <template>
   <div class="page-narrow">
+    <NuxtLink to="/" class="back-home">← 返回首页</NuxtLink>
     <div style="text-align: center; margin-bottom: 22px">
       <div style="font-size: 24px; font-weight: 700" class="gradient-text">注册账号</div>
       <div class="muted small" style="margin-top: 6px">躬行元跞 · 知几，让未来触手可及</div>
@@ -141,6 +142,8 @@ async function submit() {
 </template>
 
 <style scoped>
+.back-home { display: inline-block; margin-bottom: 14px; font-size: 12px; color: var(--text-dim); text-decoration: none; }
+.back-home:hover { color: var(--text); text-decoration: none; }
 .doc-list { display: flex; flex-direction: column; gap: 8px; }
 .doc-item {
   display: flex;

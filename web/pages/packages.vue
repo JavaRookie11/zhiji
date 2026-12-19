@@ -33,7 +33,7 @@ const loading = ref(false)
 const buying = ref(false)
 const cancelling = ref(false)
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
 const payOrder = ref<Order | null>(null)
 
 const packages = computed<Product[]>(() => cycleLists.value[cycle.value] || [])
@@ -115,12 +115,11 @@ async function createAndPay(order: Order) {
 
 async function buySubscription(p: Product) {
   errorMsg.value = ''
-  okMsg.value = ''
   buying.value = true
   try {
     const order = await billing.createSubscribeOrder(p.product_code)
     await createAndPay(order)
-    okMsg.value = '订单 ' + order.order_no + ' 已创建，请在弹窗中完成支付'
+    toast('订单 ' + order.order_no + ' 已创建，请在弹窗中完成支付')
   } catch (e) {
     errorMsg.value = describeOrderError(e)
   } finally {
@@ -130,12 +129,11 @@ async function buySubscription(p: Product) {
 
 async function buyPack(p: Product) {
   errorMsg.value = ''
-  okMsg.value = ''
   buying.value = true
   try {
     const order = await billing.createCreditPackOrder({ product_code: p.product_code })
     await createAndPay(order)
-    okMsg.value = '订单 ' + order.order_no + ' 已创建，请在弹窗中完成支付'
+    toast('订单 ' + order.order_no + ' 已创建，请在弹窗中完成支付')
   } catch (e) {
     errorMsg.value = describeOrderError(e)
   } finally {
@@ -145,7 +143,6 @@ async function buyPack(p: Product) {
 
 async function buyCustom() {
   errorMsg.value = ''
-  okMsg.value = ''
   const points = Number(customPoints.value)
   if (!Number.isFinite(points) || points < MIN_CUSTOM_POINTS) {
     errorMsg.value = '自定义充值最少 ' + MIN_CUSTOM_POINTS + ' 积分（1 元）'
@@ -155,7 +152,7 @@ async function buyCustom() {
   try {
     const order = await billing.createCreditPackOrder({ points })
     await createAndPay(order)
-    okMsg.value = '订单 ' + order.order_no + ' 已创建，请在弹窗中完成支付'
+    toast('订单 ' + order.order_no + ' 已创建，请在弹窗中完成支付')
   } catch (e) {
     errorMsg.value = describeOrderError(e)
   } finally {
@@ -165,12 +162,11 @@ async function buyCustom() {
 
 async function cancelSub() {
   errorMsg.value = ''
-  okMsg.value = ''
   cancelling.value = true
   try {
     const r = await billing.cancelSubscription()
     await loadSubscription()
-    okMsg.value = '已设置到期取消（' + r.product_code + '），本期权益仍然有效'
+    toast('已设置到期取消（' + r.product_code + '），本期权益仍然有效')
   } catch (e) {
     if (isNotFound(e)) {
       errorMsg.value = '当前没有生效中的订阅'
@@ -183,13 +179,13 @@ async function cancelSub() {
 }
 
 async function onPaid() {
-  okMsg.value = '支付成功，积分 / 订阅已生效'
+  toast('支付成功，积分 / 订阅已生效')
   errorMsg.value = ''
   await loadSubscription()
 }
 
 async function onCancelled() {
-  okMsg.value = '订单已取消'
+  toast('订单已取消')
   errorMsg.value = ''
   await loadSubscription()
 }
@@ -212,8 +208,10 @@ onMounted(async () => {
     </header>
 
     <div class="msg-wrap" data-testid="packages-msg">
-      <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-      <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
+      <div v-if="errorMsg" class="alert alert-error">
+        <span>{{ errorMsg }}</span>
+        <button class="btn btn-sm btn-ghost" type="button" @click="refresh">重试</button>
+      </div>
     </div>
 
     <section class="card" data-testid="current-sub">
@@ -273,8 +271,13 @@ onMounted(async () => {
       <span class="mute-2 small">切换周期会同步到地址栏 ?cycle={{ cycle }}</span>
     </div>
 
-    <div v-if="loading" class="card empty">加载中…</div>
-    <div v-else-if="!packages.length" class="card empty">该周期暂无可购买的套餐</div>
+    <SkeletonList v-if="loading" variant="cards" :count="5" />
+    <EmptyState
+      v-else-if="!packages.length"
+      icon="▤"
+      title="该周期暂无可购买的套餐"
+      desc="换一个周期看看，或稍后再回来。"
+    />
     <div v-else class="sub-grid">
       <div
         v-for="p in packages"

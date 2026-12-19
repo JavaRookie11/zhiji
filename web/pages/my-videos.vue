@@ -40,7 +40,13 @@ const submitting = ref(false)
 const running = ref(false)
 const runningTaskNo = ref('')
 const errorMsg = ref('')
-const okMsg = ref('')
+const { toast } = useToast()
+const promptRef = ref<HTMLTextAreaElement | null>(null)
+
+/** 空态里的主按钮：把用户送回提示词输入框，而不是摆一个点不动的按钮。 */
+function focusPrompt() {
+  promptRef.value?.focus()
+}
 const available = ref<number | null>(null)
 
 let pollTimer: any = null
@@ -166,7 +172,7 @@ async function pollTask(taskNo: string) {
     if (terminal.indexOf(t.status) >= 0) {
       running.value = false
       if (t.status === 'succeeded') {
-        okMsg.value = '生成成功，本次消耗 ' + (t.actual_points != null ? t.actual_points : '?') + ' 积分'
+        toast('生成成功，本次消耗 ' + (t.actual_points != null ? t.actual_points : '?') + ' 积分')
       } else {
         errorMsg.value = '生成失败（' + t.status + '）：' + ((t.error && t.error.message) || '未知原因')
       }
@@ -182,7 +188,6 @@ async function pollTask(taskNo: string) {
 
 async function submit() {
   errorMsg.value = ''
-  okMsg.value = ''
   if (!modelKey.value) {
     errorMsg.value = '请选择模型'
     return
@@ -232,7 +237,7 @@ async function submit() {
     })
     running.value = true
     runningTaskNo.value = data.task_no
-    okMsg.value = '任务已提交（预扣 ' + data.estimated_points + ' 积分），进度会实时出现在右侧记录里'
+    toast('任务已提交（预扣 ' + data.estimated_points + ' 积分），进度会实时出现在右侧记录里')
     stopPolling()
     pollTask(data.task_no)
   } catch (e) {
@@ -252,7 +257,7 @@ async function cancelTask() {
     await request('/tasks/' + runningTaskNo.value + '/cancel', { method: 'POST' })
     stopPolling()
     running.value = false
-    okMsg.value = '任务已取消，冻结积分已退回'
+    toast('任务已取消，冻结积分已退回')
     await loadRecords()
     await loadBalance()
   } catch (e) {
@@ -264,7 +269,7 @@ async function onDelete(record: MediaRecord) {
   errorMsg.value = ''
   try {
     await removeRecord(record.task_no)
-    okMsg.value = '记录已删除'
+    toast('记录已删除')
   } catch (e) {
     errorMsg.value = errText(e)
   }
@@ -306,7 +311,7 @@ async function onRegenerate(record: MediaRecord) {
     ]
     genMode.value = 'first_frame'
   }
-  okMsg.value = '已回填提示词与参数，并把这张首帧作为参考图，可直接再次生成'
+  toast('已回填提示词与参数，并把这张首帧作为参考图，可直接再次生成')
 }
 
 function onSearchInput() {
@@ -370,7 +375,6 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="errorMsg" class="alert alert-error">{{ errorMsg }}</div>
-          <div v-if="okMsg" class="alert alert-ok">{{ okMsg }}</div>
 
           <div class="field">
             <label class="label">模型</label>
@@ -454,6 +458,7 @@ onBeforeUnmount(() => {
           <div class="field">
             <label class="label">提示词</label>
             <textarea
+              ref="promptRef"
               v-model="prompt"
               class="textarea"
               :maxlength="promptMax"
@@ -493,9 +498,16 @@ onBeforeUnmount(() => {
             >
           </div>
 
-          <div v-if="recError" class="alert alert-error">{{ recError }}</div>
-          <div v-if="recLoading" class="empty">加载中…</div>
-          <div v-else-if="!recordItems.length" class="empty">还没有生成记录，先在左侧出片吧</div>
+          <ErrorState v-if="recError && !recLoading" :message="recError" @retry="loadRecords()" />
+          <SkeletonList v-if="recLoading" variant="cards" :count="4" />
+          <EmptyState
+            v-else-if="!recError && !recordItems.length"
+            icon="▧"
+            title="还没有生成记录"
+            desc="在左侧写一句提示词、选好模型，出片后记录会留在这里。"
+          >
+            <button class="btn btn-sm btn-primary" type="button" @click="focusPrompt">去写提示词</button>
+          </EmptyState>
           <MediaRecordGrid
             v-else
             :records="recordItems"

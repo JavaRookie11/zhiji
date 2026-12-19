@@ -1,11 +1,11 @@
 <template>
   <Teleport to="body">
-    <div v-if="open" class="mask">
-      <div class="panel">
+    <div v-if="open" class="mask" @click.self="onCancel">
+      <div ref="panelRef" class="panel" role="alertdialog" aria-modal="true" :aria-label="title">
         <h3 class="title">{{ title }}</h3>
         <p class="msg">{{ message }}</p>
         <div class="foot">
-          <button class="btn" type="button" :disabled="busy" @click="emit('cancel')">
+          <button class="btn" type="button" data-autofocus :disabled="busy" @click="onCancel">
             {{ cancelText || '取消' }}
           </button>
           <button
@@ -24,7 +24,8 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(
+// 危险操作确认框：Esc 等同取消、打开时焦点落在「取消」上、Tab 锁在框内。
+const props = withDefaults(
   defineProps<{
     open: boolean
     title: string
@@ -38,6 +39,21 @@ withDefaults(
 )
 
 const emit = defineEmits<{ (e: 'confirm'): void; (e: 'cancel'): void }>()
+
+const panelRef = ref<HTMLElement | null>(null)
+const openRef = toRef(props, 'open')
+
+function onCancel() {
+  if (props.busy) return
+  emit('cancel')
+}
+
+useDialog({
+  open: openRef,
+  panel: panelRef,
+  busy: computed(() => props.busy),
+  onClose: onCancel
+})
 </script>
 
 <style scoped>
