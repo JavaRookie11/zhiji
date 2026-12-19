@@ -1290,9 +1290,14 @@ async function generate(node: CanvasNode) {
     imgRefs.push({ asset_id: a.asset_id, handle: '' })
   }
   const firstFrameFromHandle = kind === 'video' ? imgRefs.find((a) => a.handle === 'in_first_frame') : undefined
+  const lastFrame = kind === 'video' ? imgRefs.find((a) => a.handle === 'in_last_frame') : undefined
   const useFirstFrame = kind === 'video' && (!!firstFrameFromHandle || (!!node.data.use_first_frame && imgRefs.length > 0))
-  const firstFrame = useFirstFrame ? firstFrameFromHandle || imgRefs[0] : undefined
-  const referenceIds = imgRefs.filter((a) => a.asset_id !== firstFrame?.asset_id).map((a) => a.asset_id)
+  const firstFrame = useFirstFrame
+    ? firstFrameFromHandle || imgRefs.find((a) => a.handle !== 'in_last_frame') || imgRefs[0]
+    : undefined
+  const referenceIds = imgRefs
+    .filter((a) => a.asset_id !== firstFrame?.asset_id && a.asset_id !== lastFrame?.asset_id)
+    .map((a) => a.asset_id)
   let params: Record<string, any> = {}
   if (kind === 'image') {
     params = { size: node.data.size, quality: node.data.quality, max_images: 1 }
@@ -1322,6 +1327,7 @@ async function generate(node: CanvasNode) {
       reference_asset_ids: kind === 'image' || kind === 'video' ? referenceIds : []
     }
     if (firstFrame) body.first_frame_asset_id = firstFrame.asset_id
+    if (lastFrame) body.last_frame_asset_id = lastFrame.asset_id
     const res = await api.generate(kind, body)
     node.data.task_no = res.task_no
     node.data.task_status = res.status

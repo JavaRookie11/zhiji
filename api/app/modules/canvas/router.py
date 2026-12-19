@@ -46,6 +46,7 @@ class GenerateIn(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     reference_asset_ids: list[int] = Field(default_factory=list, max_length=16)
     first_frame_asset_id: int | None = None
+    last_frame_asset_id: int | None = None
 
 
 class ImageProcessIn(BaseModel):
@@ -226,6 +227,7 @@ def canvas_generate(kind: str, body: GenerateIn, db: DbSession, user: CurrentUse
         params=body.params,
         reference_asset_ids=body.reference_asset_ids,
         first_frame_asset_id=body.first_frame_asset_id,
+        last_frame_asset_id=body.last_frame_asset_id,
     )
     return ok(
         {

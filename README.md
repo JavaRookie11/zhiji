@@ -617,7 +617,7 @@ Celery 5.7 / kombu 5.7 的队列绑定脚本用了 `ZADD ... GT`，**Redis 必�
 ### 第十二批（2026-12-19，画布流光与 @ 素材引用）
 
 - 画布连线增加动态流光（`edge-flow`）+ 目标端点光点，保留原有连线选中/删除。
-- `incomingAssets` 支持按 handle 识别输入类型与 asset_id，视频节点能读取上游图片；`in_first_frame` 自动作为首帧，不再只依赖复选框。
+- `incomingAssets` 支持按 handle 识别输入类型与 asset_id，视频节点能读取上游图片；`in_first_frame` / `in_last_frame` 自动作为首帧/尾帧，不再只依赖复选框。
 - composer 增加已读取输入图缩略图；新增 `@ 引用` 按钮与 `@` 触发选择器，可选画布内图片节点或素材库图片；引用写入节点 `mention_refs`，生成时合并进 `reference_asset_ids`。
 - E2E 增加：图片接入视频参考、composer 读取输入图、@ 引用素材写入提示词；截图 `m3-mention.png`。
 

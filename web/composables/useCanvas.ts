@@ -224,6 +224,7 @@ export function useCanvasApi() {
       params?: Record<string, any>
       reference_asset_ids?: number[]
       first_frame_asset_id?: number | null
+      last_frame_asset_id?: number | null
     }
   ) =>
     request<{ task_no: string; status: string; estimated_points: number; node_id: string }>(

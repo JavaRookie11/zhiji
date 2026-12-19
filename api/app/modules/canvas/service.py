@@ -524,6 +524,7 @@ def generate(
     params: dict[str, Any] | None = None,
     reference_asset_ids: list[int] | None = None,
     first_frame_asset_id: int | None = None,
+    last_frame_asset_id: int | None = None,
 ) -> tuple[Task, bool, str]:
     if kind not in GENERATE_KINDS:
         raise param_error("画布生成目前支持 image / video / voice / music / text")
@@ -555,11 +556,22 @@ def generate(
             first_frame = studio.resolve_reference_assets(
                 db, user, [first_frame_asset_id], expected_type="image"
             )[0]
+        last_frame = None
+        if last_frame_asset_id is not None and kind == "video":
+            if last_frame_asset_id in (reference_asset_ids or []):
+                raise param_error("尾帧图不要同时出现在参考图列表里")
+            if first_frame_asset_id == last_frame_asset_id:
+                raise param_error("首帧和尾帧不能是同一张图")
+            last_frame = studio.resolve_reference_assets(
+                db, user, [last_frame_asset_id], expected_type="image"
+            )[0]
         HeBingTu["reference_image_count"] = len(refs) + (1 if first_frame else 0)
         if refs:
             HeBingTu["reference_assets"] = refs
         if first_frame:
             HeBingTu["first_frame"] = first_frame
+        if last_frame:
+            HeBingTu["last_frame"] = last_frame
     elif kind == "voice":
         HeBingTu["output_type"] = "audio"
         HeBingTu.setdefault("prompt_chars", len(prompt))
