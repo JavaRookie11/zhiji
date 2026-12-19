@@ -185,7 +185,34 @@ export async function runM3(ctx) {
   /* ---------- 视频生成 + 增强 ---------- */
   await evaluate(`document.querySelector('[data-testid="palette-video_gen"]').click(); true`)
   await waitFor(`document.querySelectorAll('.canvas-node').length === 3`, '视频节点出现')
+
+  // 图片节点输出 → 视频节点的“参考图”输入：视频节点 composer 应读到这张输入图
+  await evaluate(`(() => {
+    const src = document.querySelector('.canvas-node[data-testid="node-image_gen"] [data-port="out"]')
+    const dst = document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-port="in"][data-handle="in_ref"]')
+    if (!src || !dst) return false
+    const a = src.getBoundingClientRect()
+    const b = dst.getBoundingClientRect()
+    const sx = a.left + a.width / 2, sy = a.top + a.height / 2
+    const ex = b.left + b.width / 2, ey = b.top + b.height / 2
+    src.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: sx, clientY: sy, pointerId: 1, pointerType: 'mouse' }))
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: (sx + ex) / 2, clientY: (sy + ey) / 2, pointerId: 1, pointerType: 'mouse' }))
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: ex, clientY: ey, pointerId: 1, pointerType: 'mouse' }))
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: ex, clientY: ey, pointerId: 1, pointerType: 'mouse' }))
+    return true
+  })()`)
+  await waitFor(`document.querySelectorAll('[data-edge-id]').length >= 2`, '图片接入视频参考图')
+  await waitFor(`!!document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="composer-refs"]')`, '视频节点读取输入图片')
+  check('视频节点读取输入图片', true)
+
   await evaluate(SET_INPUT('.canvas-node[data-testid="node-video_gen"] [data-testid="node-prompt"]', 0, '雪夜里奔跑的柴犬，慢镜头'))
+  await evaluate(`document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="composer-mention"]').click(); true`)
+  await waitFor(`!!document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="mention-item"]')`, '打开 @ 素材选择器')
+  await evaluate(`document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="mention-item"]').click(); true`)
+  await sleep(300)
+  const mentionPrompt = await evaluate(`document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="node-prompt"]').value`)
+  check('@ 引用导入素材写入提示词', String(mentionPrompt).includes('@图片节点'), String(mentionPrompt))
+  await shot('m3-mention.png')
   await evaluate(`document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="node-generate"]').click(); true`)
   await waitFor(
     `!!document.querySelector('.canvas-node[data-testid="node-video_gen"] [data-testid="node-result"]')`,

@@ -112,6 +112,11 @@ const contextMenu = reactive({
 const fileDropActive = ref(false)
 const uploadInput = ref<HTMLInputElement | null>(null)
 const clipboardNode = ref<CanvasNode | null>(null)
+const mentionLibrary = ref<AssetItem[]>([])
+const mentionLoading = ref(false)
+const mentionOpenFor = ref('')
+const mentionQuery = ref('')
+const mentionTokenStart = ref(0)
 let pendingUploadWorld = { x: 0, y: 0 }
 let suppressClickUntil = 0
 let portDrag: {
@@ -585,6 +590,8 @@ function removeEdge(edge: CanvasEdge) {
 function closeMenus() {
   picker.open = false
   contextMenu.open = false
+  mentionOpenFor.value = ''
+  mentionQuery.value = ''
 }
 
 function clientToWorld(clientX: number, clientY: number) {
@@ -958,6 +965,12 @@ function edgeMid(edge: CanvasEdge) {
   return { x: (sp.x + tp.x) / 2, y: (sp.y + tp.y) / 2 }
 }
 
+function edgeTargetPoint(edge: CanvasEdge) {
+  const t = graph.nodes.find((n) => n.id === edge.target)
+  if (!t) return { x: 0, y: 0 }
+  return handleEndpoint(t, edge.targetHandle, 'in')
+}
+
 /* ---------------------------------------------------------------- 拖拽 / 缩放 / 平移 */
 
 function startDrag(node: CanvasNode, e: PointerEvent) {
@@ -1071,17 +1084,145 @@ function fitCanvas() {
 
 /* ---------------------------------------------------------------- 节点内容 */
 
-function incomingAssets(node: CanvasNode): Array<{ url: string; asset_id: number | null; kind: string }> {
-  const out: Array<{ url: string; asset_id: number | null; kind: string }> = []
+function incomingAssets(node: CanvasNode): Array<{ url: string; asset_id: number | null; kind: string; name: string; handle: string }> {
+  const out: Array<{ url: string; asset_id: number | null; kind: string; name: string; handle: string }> = []
   for (const e of graph.edges.filter((x) => x.target === node.id)) {
     const src = graph.nodes.find((n) => n.id === e.source)
     if (!src) continue
-    const url = src.data.result_url || src.data.url
-    if (!url) continue
-    const kind = src.type.startsWith('video') ? 'video' : 'image'
-    out.push({ url, asset_id: Number(src.data.asset_id) || null, kind })
+    const url = src.data.result_url || src.data.url || ''
+    const assetId = Number(src.data.asset_id) || null
+    // 只要有 asset_id 就算输入素材，图片节点即使暂时没回显 URL 也能被下游引用。
+    if (!url && !assetId) continue
+    const kind = src.type.includes('video')
+      ? 'video'
+      : src.type.includes('audio') || src.type.includes('voice') || src.type.includes('music')
+        ? 'audio'
+        : 'image'
+    out.push({
+      url,
+      asset_id: assetId,
+      kind,
+      name: nodeLabel(src),
+      handle: e.targetHandle || ''
+    })
   }
   return out
+}
+
+function mentionRefsOf(node: CanvasNode): Array<{ asset_id: number; url: string; name: string; mention: boolean; handle: string }> {
+  const refs = Array.isArray(node.data.mention_refs) ? node.data.mention_refs : []
+  return refs
+    .filter((r: any) => r && (Number(r.asset_id) || r.url))
+    .map((r: any) => ({
+      asset_id: Number(r.asset_id) || 0,
+      url: String(r.url || ''),
+      name: String(r.name || '素材'),
+      mention: true,
+      handle: ''
+    }))
+}
+
+function composerImageRefs(node: CanvasNode) {
+  const seen = new Set<number | string>()
+  const out: Array<{ asset_id: number; url: string; name: string; mention: boolean; handle: string }> = []
+  const add = (item: { asset_id: number | null; url: string; name: string; mention: boolean; handle: string }) => {
+    if (!item.asset_id && !item.url) return
+    const key = item.asset_id || item.url
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ asset_id: item.asset_id || 0, url: item.url, name: item.name, mention: item.mention, handle: item.handle })
+  }
+  for (const a of incomingAssets(node).filter((x) => x.kind === 'image')) {
+    add({ asset_id: a.asset_id, url: a.url, name: a.name, mention: false, handle: a.handle })
+  }
+  for (const a of mentionRefsOf(node)) add(a)
+  return out
+}
+
+const mentionCandidates = computed(() => {
+  const target = graph.nodes.find((n) => n.id === mentionOpenFor.value)
+  if (!target) return []
+  const seen = new Set<number>()
+  const list: Array<{ asset_id: number; url: string; name: string }> = []
+  const push = (asset_id: number, url: string, name: string) => {
+    if (!asset_id || !url || seen.has(asset_id)) return
+    seen.add(asset_id)
+    list.push({ asset_id, url, name })
+  }
+  for (const n of graph.nodes) {
+    if (!['image_upload', 'image_gen', 'image_process'].includes(n.type)) continue
+    const url = String(n.data.result_url || n.data.url || '')
+    push(Number(n.data.asset_id) || 0, url, nodeLabel(n))
+  }
+  for (const a of mentionLibrary.value) push(Number(a.id) || 0, a.url || '', a.name || '素材')
+  const q = mentionQuery.value.trim().toLowerCase()
+  return list
+    .filter((a) => !q || a.name.toLowerCase().includes(q) || String(a.asset_id).includes(q))
+    .slice(0, 12)
+})
+
+async function loadMentionLibrary() {
+  if (mentionLibrary.value.length || mentionLoading.value) return
+  mentionLoading.value = true
+  try {
+    const data = await api.assets({ asset_type: 'image' })
+    mentionLibrary.value = data.items || []
+  } catch {
+    mentionLibrary.value = []
+  } finally {
+    mentionLoading.value = false
+  }
+}
+
+function onPromptInput(node: CanvasNode, e: Event) {
+  markDirty()
+  const el = e.target as HTMLTextAreaElement
+  const before = el.value.slice(0, el.selectionStart ?? el.value.length)
+  const match = before.match(/@([^\s@]*)$/)
+  if (match) {
+    mentionOpenFor.value = node.id
+    mentionQuery.value = match[1]
+    mentionTokenStart.value = before.length - match[0].length
+    loadMentionLibrary()
+  } else if (mentionOpenFor.value === node.id) {
+    mentionOpenFor.value = ''
+  }
+}
+
+async function openMentionPicker(node: CanvasNode) {
+  const prompt = String(node.data.prompt || '')
+  if (!prompt.endsWith('@')) node.data.prompt = prompt + '@'
+  mentionOpenFor.value = node.id
+  mentionQuery.value = ''
+  mentionTokenStart.value = String(node.data.prompt || '').length - 1
+  loadMentionLibrary()
+  await nextTick()
+  const el = document.querySelector(
+    `.canvas-node[data-node-id="${node.id}"] [data-testid="node-prompt"]`
+  ) as HTMLTextAreaElement | null
+  el?.focus()
+}
+
+function pickMention(node: CanvasNode, asset: { asset_id: number; url: string; name: string }) {
+  const prompt = String(node.data.prompt || '')
+  const start = Math.max(0, mentionTokenStart.value)
+  const end = Math.min(prompt.length, start + 1 + mentionQuery.value.length)
+  node.data.prompt = (prompt.slice(0, start) + '@' + asset.name + ' ' + prompt.slice(end)).trimEnd() + ' '
+  const refs = Array.isArray(node.data.mention_refs) ? [...node.data.mention_refs] : []
+  if (!refs.some((r: any) => Number(r.asset_id) === asset.asset_id)) {
+    refs.push({ asset_id: asset.asset_id, url: asset.url, name: asset.name })
+  }
+  node.data.mention_refs = refs
+  mentionOpenFor.value = ''
+  mentionQuery.value = ''
+  markDirty()
+}
+
+function removeMention(node: CanvasNode, assetId: number) {
+  node.data.mention_refs = (Array.isArray(node.data.mention_refs) ? node.data.mention_refs : []).filter(
+    (r: any) => Number(r.asset_id) !== assetId
+  )
+  markDirty()
 }
 
 function incomingText(node: CanvasNode): string {
@@ -1134,9 +1275,24 @@ async function generate(node: CanvasNode) {
     toastMsg('请先填写提示词，或连接一个文本节点')
     return
   }
-  const refs = incomingAssets(node).filter((a) => a.kind === 'image' && a.asset_id).map((a) => a.asset_id as number)
-  const useFirstFrame = kind === 'video' && !!node.data.use_first_frame && refs.length > 0
-  const referenceIds = useFirstFrame ? refs.slice(1) : refs
+  // 输入图 = 连进来的图片 + @ 引用的素材；按 asset_id 去重，避免同一张图重复算参考。
+  const imgRefs: Array<{ asset_id: number; handle: string }> = []
+  const seenRefs = new Set<number>()
+  for (const a of incomingAssets(node).filter((x) => x.kind === 'image' && x.asset_id)) {
+    const id = a.asset_id as number
+    if (seenRefs.has(id)) continue
+    seenRefs.add(id)
+    imgRefs.push({ asset_id: id, handle: a.handle })
+  }
+  for (const a of mentionRefsOf(node)) {
+    if (!a.asset_id || seenRefs.has(a.asset_id)) continue
+    seenRefs.add(a.asset_id)
+    imgRefs.push({ asset_id: a.asset_id, handle: '' })
+  }
+  const firstFrameFromHandle = kind === 'video' ? imgRefs.find((a) => a.handle === 'in_first_frame') : undefined
+  const useFirstFrame = kind === 'video' && (!!firstFrameFromHandle || (!!node.data.use_first_frame && imgRefs.length > 0))
+  const firstFrame = useFirstFrame ? firstFrameFromHandle || imgRefs[0] : undefined
+  const referenceIds = imgRefs.filter((a) => a.asset_id !== firstFrame?.asset_id).map((a) => a.asset_id)
   let params: Record<string, any> = {}
   if (kind === 'image') {
     params = { size: node.data.size, quality: node.data.quality, max_images: 1 }
@@ -1165,7 +1321,7 @@ async function generate(node: CanvasNode) {
       params,
       reference_asset_ids: kind === 'image' || kind === 'video' ? referenceIds : []
     }
-    if (useFirstFrame) body.first_frame_asset_id = refs[0]
+    if (firstFrame) body.first_frame_asset_id = firstFrame.asset_id
     const res = await api.generate(kind, body)
     node.data.task_no = res.task_no
     node.data.task_status = res.status
@@ -1883,8 +2039,14 @@ onBeforeUnmount(() => {
           <svg class="edge-layer">
             <path v-if="dragConn" :d="dragPath" class="edge edge-drag" />
             <circle v-if="dragConn" :cx="dragConn.x" :cy="dragConn.y" r="5" class="drag-dot" />
-            <g v-for="e in graph.edges" :key="e.id" :data-edge-id="e.id">
+            <g v-for="(e, edgeIndex) in graph.edges" :key="e.id" :data-edge-id="e.id">
               <path :d="edgePath(e)" class="edge" :class="{ sel: selectedEdgeId === e.id }" @click.stop="selectedEdgeId = e.id" />
+              <path
+                :d="edgePath(e)"
+                class="edge-flow"
+                :style="{ animationDelay: '-' + ((edgeIndex * 0.37) % 2.2) + 's' }"
+              />
+              <circle :cx="edgeTargetPoint(e).x" :cy="edgeTargetPoint(e).y" r="3" class="edge-flow-dot" />
               <text
                 class="edge-del"
                 :x="edgeMid(e).x"
@@ -2088,16 +2250,48 @@ onBeforeUnmount(() => {
             >
               <div class="composer-head">
                 <button class="composer-chip" data-testid="composer-reference" @click.stop="toastMsg('把上游节点连到本节点即可作为参考')">＋ 参考</button>
-                <span class="composer-ref">{{ incomingAssets(n).length ? incomingAssets(n).length + ' 个参考' : '' }}</span>
+                <button class="composer-chip" data-testid="composer-mention" @click.stop="openMentionPicker(n)">@ 引用</button>
+                <span class="composer-ref">{{ composerImageRefs(n).length ? composerImageRefs(n).length + ' 张输入图' : '' }}</span>
               </div>
               <textarea
                 v-model="n.data.prompt"
                 class="composer-prompt"
                 rows="3"
-                :placeholder="n.type === 'image_gen' ? '可直接文字生图，或上传图片输入文字指令对图片进行编辑，如：将背景改为雪夜' : n.type === 'video_gen' ? '描述镜头：主体、动作、镜头运动、光影；留空则使用上游文本' : n.type === 'llm' ? '写下你想扩写的故事、分镜或提示词' : '写下台词 / BGM 描述，留空则使用上游文本'"
+                :placeholder="n.type === 'image_gen' ? '可直接文字生图，或上传图片输入文字指令对图片进行编辑，如：将背景改为雪夜；@ 可引用素材' : n.type === 'video_gen' ? '描述镜头：主体、动作、镜头运动、光影；留空则使用上游文本；@ 可引用素材' : n.type === 'llm' ? '写下你想扩写的故事、分镜或提示词；@ 可引用素材' : '写下台词 / BGM 描述，留空则使用上游文本；@ 可引用素材'"
                 data-testid="node-prompt"
-                @input="markDirty"
+                @input="onPromptInput(n, $event)"
               />
+              <div v-if="composerImageRefs(n).length" class="composer-refs" data-testid="composer-refs">
+                <div
+                  v-for="r in composerImageRefs(n).slice(0, 6)"
+                  :key="r.asset_id || r.url"
+                  class="composer-ref-item"
+                  :class="{ mention: r.mention }"
+                  :title="r.name"
+                >
+                  <img v-if="r.url" :src="assetUrl(r.url)" alt="">
+                  <span>{{ r.name }}</span>
+                  <button v-if="r.mention" type="button" @click.stop="removeMention(n, r.asset_id)">×</button>
+                </div>
+              </div>
+              <div v-if="mentionOpenFor === n.id" class="mention-picker" data-testid="mention-picker" @pointerdown.stop>
+                <div class="mention-title">引用图片素材（继续输入可筛选）</div>
+                <button
+                  v-for="a in mentionCandidates"
+                  :key="a.asset_id"
+                  type="button"
+                  class="mention-item"
+                  data-testid="mention-item"
+                  @click.stop="pickMention(n, a)"
+                >
+                  <img :src="assetUrl(a.url)" alt="">
+                  <span>{{ a.name }}</span>
+                  <span class="mention-id">#{{ a.asset_id }}</span>
+                </button>
+                <div v-if="!mentionCandidates.length" class="mention-empty">
+                  {{ mentionLoading ? '加载素材中…' : '没有可用的图片素材，先上传或生成一张' }}
+                </div>
+              </div>
               <div v-if="n.data.error" class="composer-error">{{ n.data.error }}</div>
               <div class="composer-bar">
                 <select
@@ -2443,6 +2637,25 @@ onBeforeUnmount(() => {
 .world { position: absolute; inset: 0; transform-origin: 0 0; }
 .edge-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .edge-layer g { pointer-events: auto; }
+.edge-flow {
+  fill: none;
+  stroke: #93a4ff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-dasharray: 18 86;
+  pointer-events: none;
+  filter: drop-shadow(0 0 4px rgba(126, 148, 255, .85));
+  animation: edgeFlow 1.9s linear infinite;
+}
+.edge-flow-dot {
+  fill: #aab6ff;
+  pointer-events: none;
+  filter: drop-shadow(0 0 4px rgba(126, 148, 255, .9));
+}
+@keyframes edgeFlow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -104; }
+}
 .edge-drag { stroke: rgba(91, 108, 255, .95); stroke-width: 2.4; stroke-dasharray: 6 5; pointer-events: none; }
 .drag-dot { fill: #5b6cff; stroke: #fff; stroke-width: 1.5; pointer-events: none; }
 .canvas-wrap.drop-active {
@@ -2806,6 +3019,35 @@ onBeforeUnmount(() => {
   outline: none; font-family: inherit;
 }
 .composer-prompt::placeholder { color: #55555e; }
+.composer-refs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 4px; }
+.composer-ref-item {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 6px; border: 1px solid #2e2e33; border-radius: 6px;
+  background: #1b1b1e; color: #b4b4bd; font-size: 10px; max-width: 150px;
+}
+.composer-ref-item.mention { border-color: #4b5cff; color: #dbe2ff; }
+.composer-ref-item img { width: 22px; height: 22px; object-fit: cover; border-radius: 3px; flex: 0 0 22px; }
+.composer-ref-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-ref-item button {
+  border: 0; background: transparent; color: #8b8b93; cursor: pointer;
+  padding: 0 2px; font-size: 13px; line-height: 1;
+}
+.composer-ref-item button:hover { color: #fff; }
+.mention-picker {
+  margin-top: 4px; padding: 6px; max-height: 190px; overflow-y: auto;
+  background: #1a1a1d; border: 1px solid #34343a; border-radius: 10px;
+}
+.mention-title { padding: 2px 4px 6px; font-size: 10px; color: #777782; }
+.mention-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 5px 6px; border: 0; border-radius: 7px; background: transparent;
+  color: #d7d7de; text-align: left; cursor: pointer; font-family: inherit; font-size: 11px;
+}
+.mention-item:hover { background: #26262b; }
+.mention-item img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; flex: 0 0 32px; }
+.mention-item span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mention-id { color: #5f5f68; font-size: 9px; }
+.mention-empty { padding: 10px 6px; color: #6b6b74; font-size: 11px; }
 .composer-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .composer-select {
   background: #1b1b1e; border: 1px solid #2e2e33; color: #b4b4bd;

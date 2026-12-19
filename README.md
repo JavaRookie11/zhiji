@@ -21,7 +21,7 @@ M3 目标：**我的画布**。已完成「项目 → 编辑器 → 节点/连�
 | M5 我的转绘 | 🟡 核心闭环完成 | 首页、项目台、原片上传、资产提取/替换、音色库、分镜反推/编辑/生成、去字幕/超清、预设导出；**真实视频理解、2GB 分片上传、截帧、预设导入、批量导出未接** |
 | M6 打磨上线 | ⬜ 未开始 | 压测、对账、监控、审核、备案 |
 
-当前基线：后端 `pytest` **43 passed**；前端 CDP 验收 **134/134 通过**（落地页 12 + 全局 JS 异常 1 + 后台 20 + 图片/视频 22 + M2 22 + M3 35 + M4 11 + M5 11）。
+当前基线：后端 `pytest` **43 passed**；前端 CDP 验收 **136/136 通过**（落地页 12 + 全局 JS 异常 1 + 后台 20 + 图片/视频 22 + M2 22 + M3 37 + M4 11 + M5 11）。
 
 ## UI 体验优化清单（交给下一模型）
 
@@ -38,7 +38,7 @@ M3 目标：**我的画布**。已完成「项目 → 编辑器 → 节点/连�
 | 3 | 全站加载/空态/错误 | 大量“加载中…”纯文字；成功提示 `alert-ok` 常驻；失败没有重试按钮 | 统一 Skeleton 卡片（列表/详情）；空态用「图标 + 一句解释 + 主按钮」；错误态给“重试”；成功提示改 2–3 秒 toast，不长期占位 | ✅ 已完成（2026-12-19）：列表加载无布局跳动；空态 CTA 能真正创建；失败可重试；成功提示自动消失 |
 | 4 | 创建/编辑弹窗（[my-redraw/index.vue](web/pages/my-redraw/index.vue)、[my-dramas.vue](web/pages/my-dramas.vue)、[my-canvas/index.vue](web/pages/my-canvas/index.vue)、后台各弹窗） | 打开后焦点还在页面；不支持 Enter 提交/Esc 关闭；按钮 loading 文案不统一；缺少“提交中”防重复 | 打开自动聚焦第一个输入；Enter 提交、Esc 关闭；提交中禁用所有操作并显示“创建中…”；校验信息放字段下方；关闭时若已填内容二次确认 | ✅ 已完成（2026-12-19）：键盘可完成一次创建；连点两次只产生一条项目；Esc 可按预期关闭 |
 
-> P0 完成记录（2026-12-19）：新增 `components/SkeletonList.vue` / `EmptyState.vue` / `ErrorState.vue` / `ToastHost.vue`、`composables/useToast.ts` / `useDialog.ts`；工作台首页重写、全局导航加积分胶囊与用户下拉、全站列表页换骨架屏 / 空态 / 错误重试、成功提示改 toast、创建弹窗支持自动聚焦 / Enter 提交 / Esc 关闭 / 填过内容二次确认。截图见 `web/.e2e/p0-*.png`，全量 `node scripts/e2e-m1.mjs all` 134/134 通过。
+> P0 完成记录（2026-12-19）：新增 `components/SkeletonList.vue` / `EmptyState.vue` / `ErrorState.vue` / `ToastHost.vue`、`composables/useToast.ts` / `useDialog.ts`；工作台首页重写、全局导航加积分胶囊与用户下拉、全站列表页换骨架屏 / 空态 / 错误重试、成功提示改 toast、创建弹窗支持自动聚焦 / Enter 提交 / Esc 关闭 / 填过内容二次确认。截图见 `web/.e2e/p0-*.png`，全量 `node scripts/e2e-m1.mjs all` 136/136 通过。
 > 工作台的「M0 充值 / 生图演示面板」没有删除，收进页面底部可折叠的「快捷工具」里（默认收起），以免旧 M0 验收脚本失效；确认不需要后可直接移除。
 
 ### P1（P0 之后做）
@@ -216,7 +216,7 @@ node E:\project\web\scripts\e2e-media.mjs
 
 截图落在 `E:\project\web\.e2e\`（已加入 .gitignore）。
 
-最近一次全量结果：**134/134 通过**（落地页 12 + 后台 20 + 图片/视频 22 + M2 22 + M3 35 + M4 11 + M5 11，另有 1 项全局「页面无 JS 运行时异常」检查；页面均无 JS 运行时异常）；后端 `pytest` 43 项通过。分模块明细见下文「M2 验收」「M3 验收」。
+最近一次全量结果：**136/136 通过**（落地页 12 + 后台 20 + 图片/视频 22 + M2 22 + M3 37 + M4 11 + M5 11，另有 1 项全局「页面无 JS 运行时异常」检查；页面均无 JS 运行时异常）；后端 `pytest` 43 项通过。分模块明细见下文「M2 验收」「M3 验收」。
 
 ## M2：充值订阅 + 个人中心
 
@@ -270,7 +270,7 @@ node E:\project\web\scripts\e2e-m1.mjs all
 
 后台口令默认从本地 `.env` 的 `ADMIN_DEV_PASSWORD` 读取（也可用 `E2E_ADMIN_PWD` 覆盖）。`pytest` 里的后台用例现在会临时改口令并在结束时**还原**，不再把本地后台口令改掉。
 
-最近一次结果：**E2E 134/134 通过**（落地页 12 + 运营后台 20 + 我的图片/视频 22 + M2 22 + M3 35 + M4 11 + M5 11 + 全局 JS 异常检查 1），后端 `pytest` **43 passed**。截图在 `E:\project\web\.e2e\`（`m2-packages-pay.png`、`m2-orders.png`、`m2-credits.png`、`m2-account.png`）。
+最近一次结果：**E2E 136/136 通过**（落地页 12 + 运营后台 20 + 我的图片/视频 22 + M2 22 + M3 37 + M4 11 + M5 11 + 全局 JS 异常检查 1），后端 `pytest` **43 passed**。截图在 `E:\project\web\.e2e\`（`m2-packages-pay.png`、`m2-orders.png`、`m2-credits.png`、`m2-account.png`）。
 
 ## M3：我的画布（主体完成）
 
@@ -319,6 +319,7 @@ M3 目标（README §6）：**项目列表、编辑器（节点/连线/撤销/�
   - **复制粘贴 / 副本**：`Ctrl+C` / `Ctrl+V` / `Ctrl+D`（副本保留上下游连线），`Delete` 删除，`Esc` 关闭菜单。
   - 拖线时高亮兼容输入端口；小地图支持拖动平移；快捷键面板同步更新。
   - **节点 UI（LibTV 风格）**：标题在卡片外、圆形「+」端口、深色卡片 + 占位图标；选中生成节点时卡片下方浮出 composer（参考 / 提示词 / 模型参数 / 预估积分 / 圆形发送）。
+  - **连线流光 / 输入图与 @ 引用**：连线叠动态流光；视频/图片生成读取上游图片节点（按 handle 识别首帧），composer 显示已读取输入图；提示词支持 `@` 引用画布内图片节点或素材库图片，`@` 选择器把素材写入 `mention_refs` 并随 `reference_asset_ids` 提交。
   - 撤销/重做（50 步）、`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+S` / `Delete` / `Esc`
   - 1.5s 自动保存 + 手动保存生成版本；保存状态（已保存/未保存/保存中/冲突）、冲突提示与刷新入口
   - 编辑锁：进入时获取、60s 心跳、离开释放；被占用时整页遮罩
@@ -345,7 +346,7 @@ node E:\project\web\scripts\e2e-m1.mjs all
 `tests/test_m3_tools.py`：图像处理 9 种操作与 derived 素材、视频增强/去字幕/重拍、语音/音乐/文本生成与历史。
 `tests/test_m3_assets.py`：3 级文件夹、标签、单素材归档、按文件夹/标签筛选、批量入库、删除约束。
 
-最近一次结果：**E2E 134/134 通过**（落地页 12 + 运营后台 20 + 我的图片/视频 22 + M2 22 + M3 35 + M4 11 + M5 11 + 全局 JS 异常检查 1），后端 `pytest` **43 passed**。M3 截图：`m3-canvas-empty.png`、`m3-canvas-empty-text.png`、`m3-canvas-text-node.png`、`m3-canvas-result.png`、`m3-image-process.png`、`m3-video-enhance.png`、`m3-tools.png`、`m3-assets.png`、`m3-canvas-list.png`。
+最近一次结果：**E2E 136/136 通过**（落地页 12 + 运营后台 20 + 我的图片/视频 22 + M2 22 + M3 37 + M4 11 + M5 11 + 全局 JS 异常检查 1），后端 `pytest` **43 passed**。M3 截图：`m3-canvas-empty.png`、`m3-canvas-empty-text.png`、`m3-canvas-text-node.png`、`m3-canvas-result.png`、`m3-mention.png`、`m3-image-process.png`、`m3-video-enhance.png`、`m3-tools.png`、`m3-assets.png`、`m3-canvas-list.png`。
 
 ### M3 未接入（剩余体验项）
 
@@ -612,6 +613,13 @@ Celery 5.7 / kombu 5.7 的队列绑定脚本用了 `ZADD ... GT`，**Redis 必�
 - 新增 `web/composables/useRedraw.ts`；导航「我的转绘」从占位页换成真实入口。
 - 修复 M3 视频去字幕：底部条带裁切高度取偶数、boxblur 半径上限 8、overlay 用 `main_h` 计算位置，小尺寸 mock 视频不再 ffmpeg 失败。
 - 新增 `tests/test_m5_redraw.py`（2 组）与 `scripts/e2e-m5.mjs`（11 项）。
+
+### 第十二批（2026-12-19，画布流光与 @ 素材引用）
+
+- 画布连线增加动态流光（`edge-flow`）+ 目标端点光点，保留原有连线选中/删除。
+- `incomingAssets` 支持按 handle 识别输入类型与 asset_id，视频节点能读取上游图片；`in_first_frame` 自动作为首帧，不再只依赖复选框。
+- composer 增加已读取输入图缩略图；新增 `@ 引用` 按钮与 `@` 触发选择器，可选画布内图片节点或素材库图片；引用写入节点 `mention_refs`，生成时合并进 `reference_asset_ids`。
+- E2E 增加：图片接入视频参考、composer 读取输入图、@ 引用素材写入提示词；截图 `m3-mention.png`。
 
 ## 已知问题与待办
 
