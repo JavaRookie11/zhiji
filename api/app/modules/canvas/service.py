@@ -1,7 +1,9 @@
-"""我的画布：项目 / 画布图 / 版本 / 编辑锁 / 画布内生成。
+"""我的画布：项目、画布图、版本、编辑锁、画布内生成和资产库。
 
-图数据整图存 `canvases.graph`（JSON：`{nodes, edges, viewport}`），用 `version` 做乐观锁。
-节点类型由 `canvas_node_types` 表下发，前端按 schema 渲染，加节点不改前端。
+画布图整图存 `canvases.graph`（JSON：`{nodes, edges, viewport}`），用 `version` 做乐观锁；
+节点类型由 `canvas_node_types` 表下发，前端按 schema 渲染，新增节点类型不用改前端。
+画布允许“节点很多但线不能乱连”：保存前会校验悬空连线、自环、节点/连线数量和总大小，
+超过上限直接拒绝，避免一个坏请求把整张图写坏。
 """
 
 from __future__ import annotations
@@ -109,15 +111,15 @@ def list_projects(
     conditions = [CanvasProject.user_id == user.id, CanvasProject.is_deleted == 0]
     if keyword:
         conditions.append(CanvasProject.name.like(f"%{keyword.strip()}%"))
-    stmt = select(CanvasProject).where(*conditions)
+    YuJu = select(CanvasProject).where(*conditions)
     sort_col = CanvasProject.created_at if sort == "created_at" else CanvasProject.last_edited_at
-    stmt = stmt.order_by(sort_col.asc() if order == "asc" else sort_col.desc())
-    rows = list(db.execute(stmt.offset((page - 1) * page_size).limit(page_size)).scalars())
+    YuJu = YuJu.order_by(sort_col.asc() if order == "asc" else sort_col.desc())
+    LieBiao = list(db.execute(YuJu.offset((page - 1) * page_size).limit(page_size)).scalars())
     total = db.execute(
         select(func.count()).select_from(CanvasProject).where(*conditions)
     ).scalar_one()
     return {
-        "items": [project_to_dict(p) for p in rows],
+        "items": [project_to_dict(p) for p in LieBiao],
         "page": page,
         "page_size": page_size,
         "total": int(total),
@@ -125,16 +127,16 @@ def list_projects(
 
 
 def get_project(db: Session, user: User, project_id: int) -> CanvasProject:
-    project = db.execute(
+    HuaBuXiangMu = db.execute(
         select(CanvasProject).where(
             CanvasProject.id == project_id,
             CanvasProject.user_id == user.id,
             CanvasProject.is_deleted == 0,
         )
     ).scalar_one_or_none()
-    if project is None:
+    if HuaBuXiangMu is None:
         raise AppError(PROJECT_NOT_FOUND, "画布项目不存在", http_status=404)
-    return project
+    return HuaBuXiangMu
 
 
 def create_project(db: Session, user: User, *, name: str, description: str = "") -> tuple[CanvasProject, Canvas]:
@@ -143,22 +145,22 @@ def create_project(db: Session, user: User, *, name: str, description: str = "")
         raise param_error("项目名称需为 1–40 字")
     if len(description or "") > 200:
         raise param_error("项目描述不能超过 200 字")
-    now = datetime.now()
-    project = CanvasProject(
+    DangQianShiJian = datetime.now()
+    HuaBuXiangMu = CanvasProject(
         space_id=0,
         user_id=user.id,
         name=name,
         description=description or "",
         canvas_count=1,
-        last_edited_at=now,
+        last_edited_at=DangQianShiJian,
         is_deleted=0,
-        created_at=now,
-        updated_at=now,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
-    db.add(project)
+    db.add(HuaBuXiangMu)
     db.flush()
-    canvas = Canvas(
-        project_id=project.id,
+    HuaBu = Canvas(
+        project_id=HuaBuXiangMu.id,
         space_id=0,
         user_id=user.id,
         name="画布 1",
@@ -168,16 +170,16 @@ def create_project(db: Session, user: User, *, name: str, description: str = "")
         node_count=0,
         edge_count=0,
         is_deleted=0,
-        created_at=now,
-        updated_at=now,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
-    db.add(canvas)
+    db.add(HuaBu)
     db.flush()
-    project.last_canvas_id = canvas.id
+    HuaBuXiangMu.last_canvas_id = HuaBu.id
     db.commit()
-    db.refresh(project)
-    db.refresh(canvas)
-    return project, canvas
+    db.refresh(HuaBuXiangMu)
+    db.refresh(HuaBu)
+    return HuaBuXiangMu, HuaBu
 
 
 def patch_project(
@@ -189,34 +191,34 @@ def patch_project(
     description: str | None = None,
     cover_url: str | None = None,
 ) -> CanvasProject:
-    project = get_project(db, user, project_id)
+    HuaBuXiangMu = get_project(db, user, project_id)
     if name is not None:
         name = name.strip()
         if not (1 <= len(name) <= 40):
             raise param_error("项目名称需为 1–40 字")
-        project.name = name
+        HuaBuXiangMu.name = name
     if description is not None:
         if len(description) > 200:
             raise param_error("项目描述不能超过 200 字")
-        project.description = description
+        HuaBuXiangMu.description = description
     if cover_url is not None:
-        project.cover_url = cover_url or None
-    project.updated_at = datetime.now()
+        HuaBuXiangMu.cover_url = cover_url or None
+    HuaBuXiangMu.updated_at = datetime.now()
     db.commit()
-    db.refresh(project)
-    return project
+    db.refresh(HuaBuXiangMu)
+    return HuaBuXiangMu
 
 
 def delete_project(db: Session, user: User, project_id: int) -> None:
-    project = get_project(db, user, project_id)
-    now = datetime.now()
-    project.is_deleted = 1
-    project.updated_at = now
-    for canvas in db.execute(
-        select(Canvas).where(Canvas.project_id == project.id, Canvas.is_deleted == 0)
+    HuaBuXiangMu = get_project(db, user, project_id)
+    DangQianShiJian = datetime.now()
+    HuaBuXiangMu.is_deleted = 1
+    HuaBuXiangMu.updated_at = DangQianShiJian
+    for HuaBu in db.execute(
+        select(Canvas).where(Canvas.project_id == HuaBuXiangMu.id, Canvas.is_deleted == 0)
     ).scalars():
-        canvas.is_deleted = 1
-        canvas.updated_at = now
+        HuaBu.is_deleted = 1
+        HuaBu.updated_at = DangQianShiJian
     db.commit()
 
 
@@ -224,27 +226,27 @@ def delete_project(db: Session, user: User, project_id: int) -> None:
 
 
 def list_canvases(db: Session, user: User, project_id: int) -> list[dict[str, Any]]:
-    project = get_project(db, user, project_id)
-    rows = list(
+    HuaBuXiangMu = get_project(db, user, project_id)
+    LieBiao = list(
         db.execute(
             select(Canvas)
-            .where(Canvas.project_id == project.id, Canvas.is_deleted == 0)
+            .where(Canvas.project_id == HuaBuXiangMu.id, Canvas.is_deleted == 0)
             .order_by(Canvas.sort_order, Canvas.id)
         ).scalars()
     )
-    return [canvas_to_dict(c) for c in rows]
+    return [canvas_to_dict(c) for c in LieBiao]
 
 
 def create_canvas(db: Session, user: User, project_id: int, *, name: str | None = None) -> Canvas:
-    project = get_project(db, user, project_id)
-    now = datetime.now()
+    HuaBuXiangMu = get_project(db, user, project_id)
+    DangQianShiJian = datetime.now()
     count = db.execute(
         select(func.count())
         .select_from(Canvas)
-        .where(Canvas.project_id == project.id, Canvas.is_deleted == 0)
+        .where(Canvas.project_id == HuaBuXiangMu.id, Canvas.is_deleted == 0)
     ).scalar_one()
-    canvas = Canvas(
-        project_id=project.id,
+    HuaBu = Canvas(
+        project_id=HuaBuXiangMu.id,
         space_id=0,
         user_id=user.id,
         name=(name or f"画布 {int(count) + 1}").strip()[:64] or f"画布 {int(count) + 1}",
@@ -254,45 +256,46 @@ def create_canvas(db: Session, user: User, project_id: int, *, name: str | None 
         node_count=0,
         edge_count=0,
         is_deleted=0,
-        created_at=now,
-        updated_at=now,
+        created_at=DangQianShiJian,
+        updated_at=DangQianShiJian,
     )
-    db.add(canvas)
+    db.add(HuaBu)
     db.flush()
-    project.canvas_count = int(count) + 1
-    project.last_canvas_id = canvas.id
-    project.last_edited_at = now
-    project.updated_at = now
+    HuaBuXiangMu.canvas_count = int(count) + 1
+    HuaBuXiangMu.last_canvas_id = HuaBu.id
+    HuaBuXiangMu.last_edited_at = DangQianShiJian
+    HuaBuXiangMu.updated_at = DangQianShiJian
     db.commit()
-    db.refresh(canvas)
-    return canvas
+    db.refresh(HuaBu)
+    return HuaBu
 
 
 def get_canvas(db: Session, user: User, project_id: int, canvas_id: int) -> Canvas:
-    project = get_project(db, user, project_id)
-    canvas = db.execute(
+    HuaBuXiangMu = get_project(db, user, project_id)
+    HuaBu = db.execute(
         select(Canvas).where(
-            Canvas.id == canvas_id, Canvas.project_id == project.id, Canvas.is_deleted == 0
+            Canvas.id == canvas_id, Canvas.project_id == HuaBuXiangMu.id, Canvas.is_deleted == 0
         )
     ).scalar_one_or_none()
-    if canvas is None:
+    if HuaBu is None:
         raise not_found("画布不存在")
-    return canvas
+    return HuaBu
 
 
 def _validate_graph(graph: Any) -> tuple[dict[str, Any], int, int, str | None]:
     if not isinstance(graph, dict):
         raise param_error("graph 必须是对象")
-    nodes = graph.get("nodes")
-    edges = graph.get("edges")
-    if not isinstance(nodes, list) or not isinstance(edges, list):
+    JieDianLieBiao = graph.get("nodes")
+    LianXianLieBiao = graph.get("edges")
+    if not isinstance(JieDianLieBiao, list) or not isinstance(LianXianLieBiao, list):
         raise param_error("graph.nodes / graph.edges 必须是数组")
-    if len(nodes) > MAX_NODES:
+    if len(JieDianLieBiao) > MAX_NODES:
         raise param_error(f"单画布节点不能超过 {MAX_NODES} 个")
-    if len(edges) > MAX_EDGES:
+    if len(LianXianLieBiao) > MAX_EDGES:
         raise param_error(f"单画布连线不能超过 {MAX_EDGES} 条")
-    node_ids = {str(n.get("id")) for n in nodes if isinstance(n, dict) and n.get("id") is not None}
-    for e in edges:
+    # 连线的两端必须都在当前图里；悬空线会让前端渲染时找不到锚点，直接拒掉。
+    node_ids = {str(n.get("id")) for n in JieDianLieBiao if isinstance(n, dict) and n.get("id") is not None}
+    for e in LianXianLieBiao:
         if not isinstance(e, dict):
             raise param_error("连线格式不正确")
         if str(e.get("source")) not in node_ids or str(e.get("target")) not in node_ids:
@@ -302,12 +305,12 @@ def _validate_graph(graph: Any) -> tuple[dict[str, Any], int, int, str | None]:
     payload = {**graph, "viewport": graph.get("viewport") or {"x": 0, "y": 0, "zoom": 1}}
     if len(json.dumps(payload, ensure_ascii=False)) > MAX_GRAPH_BYTES:
         raise param_error("画布数据过大")
-    cover = _first_image_url(nodes)
-    return payload, len(nodes), len(edges), cover
+    cover = _first_image_url(JieDianLieBiao)
+    return payload, len(JieDianLieBiao), len(LianXianLieBiao), cover
 
 
-def _first_image_url(nodes: list[Any]) -> str | None:
-    for n in nodes:
+def _first_image_url(JieDianLieBiao: list[Any]) -> str | None:
+    for n in JieDianLieBiao:
         if not isinstance(n, dict):
             continue
         data = n.get("data") or {}
@@ -328,46 +331,47 @@ def save_canvas(
     version: int,
     snapshot: bool = False,
 ) -> Canvas:
-    project = get_project(db, user, project_id)
-    canvas = get_canvas(db, user, project_id, canvas_id)
-    if int(version) != canvas.version:
+    HuaBuXiangMu = get_project(db, user, project_id)
+    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    if int(version) != HuaBu.version:
+        # 乐观锁：前端拿的是旧版本就说明别处已经改过，宁可让它刷新合并，也不能后写覆盖先写。
         raise AppError(
             PRECONDITION_FAILED,
             "画布已在别处更新，请刷新后重试",
             http_status=409,
-            data={"version": canvas.version},
+            data={"version": HuaBu.version},
         )
     payload, node_count, edge_count, cover = _validate_graph(graph)
-    now = datetime.now()
-    canvas.graph = payload
-    canvas.node_count = node_count
-    canvas.edge_count = edge_count
-    canvas.version = canvas.version + 1
-    canvas.updated_at = now
+    DangQianShiJian = datetime.now()
+    HuaBu.graph = payload
+    HuaBu.node_count = node_count
+    HuaBu.edge_count = edge_count
+    HuaBu.version = HuaBu.version + 1
+    HuaBu.updated_at = DangQianShiJian
     if cover:
-        canvas.cover_url = cover
-        project.cover_url = cover
-    project.canvas_count = db.execute(
+        HuaBu.cover_url = cover
+        HuaBuXiangMu.cover_url = cover
+    HuaBuXiangMu.canvas_count = db.execute(
         select(func.count())
         .select_from(Canvas)
-        .where(Canvas.project_id == project.id, Canvas.is_deleted == 0)
+        .where(Canvas.project_id == HuaBuXiangMu.id, Canvas.is_deleted == 0)
     ).scalar_one()
-    project.last_canvas_id = canvas.id
-    project.last_edited_at = now
-    project.updated_at = now
+    HuaBuXiangMu.last_canvas_id = HuaBu.id
+    HuaBuXiangMu.last_edited_at = DangQianShiJian
+    HuaBuXiangMu.updated_at = DangQianShiJian
     if snapshot:
-        _add_snapshot(db, canvas)
+        _add_snapshot(db, HuaBu)
     db.commit()
-    db.refresh(canvas)
-    return canvas
+    db.refresh(HuaBu)
+    return HuaBu
 
 
-def _add_snapshot(db: Session, canvas: Canvas, created_by: int | None = None) -> None:
+def _add_snapshot(db: Session, HuaBu: Canvas, created_by: int | None = None) -> None:
     db.add(
         CanvasVersion(
-            canvas_id=canvas.id,
-            version=canvas.version,
-            graph=canvas.graph,
+            canvas_id=HuaBu.id,
+            version=HuaBu.version,
+            graph=HuaBu.graph,
             created_by=created_by,
             created_at=datetime.now(),
         )
@@ -376,7 +380,7 @@ def _add_snapshot(db: Session, canvas: Canvas, created_by: int | None = None) ->
     keep_ids = list(
         db.execute(
             select(CanvasVersion.id)
-            .where(CanvasVersion.canvas_id == canvas.id)
+            .where(CanvasVersion.canvas_id == HuaBu.id)
             .order_by(CanvasVersion.id.desc())
             .limit(VERSION_KEEP)
         ).scalars()
@@ -384,17 +388,17 @@ def _add_snapshot(db: Session, canvas: Canvas, created_by: int | None = None) ->
     if keep_ids:
         db.execute(
             CanvasVersion.__table__.delete().where(
-                CanvasVersion.canvas_id == canvas.id, CanvasVersion.id.not_in(keep_ids)
+                CanvasVersion.canvas_id == HuaBu.id, CanvasVersion.id.not_in(keep_ids)
             )
         )
 
 
 def list_versions(db: Session, user: User, project_id: int, canvas_id: int) -> list[dict[str, Any]]:
-    canvas = get_canvas(db, user, project_id, canvas_id)
-    rows = list(
+    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    LieBiao = list(
         db.execute(
             select(CanvasVersion)
-            .where(CanvasVersion.canvas_id == canvas.id)
+            .where(CanvasVersion.canvas_id == HuaBu.id)
             .order_by(CanvasVersion.version.desc())
             .limit(VERSION_KEEP)
         ).scalars()
@@ -407,37 +411,37 @@ def list_versions(db: Session, user: User, project_id: int, canvas_id: int) -> l
             "edge_count": len((v.graph or {}).get("edges") or []),
             "created_at": _iso(v.created_at),
         }
-        for v in rows
+        for v in LieBiao
     ]
 
 
 def restore_version(db: Session, user: User, project_id: int, canvas_id: int, version_id: int) -> Canvas:
-    project = get_project(db, user, project_id)
-    canvas = get_canvas(db, user, project_id, canvas_id)
+    HuaBuXiangMu = get_project(db, user, project_id)
+    HuaBu = get_canvas(db, user, project_id, canvas_id)
     snap = db.execute(
         select(CanvasVersion).where(
-            CanvasVersion.id == version_id, CanvasVersion.canvas_id == canvas.id
+            CanvasVersion.id == version_id, CanvasVersion.canvas_id == HuaBu.id
         )
     ).scalar_one_or_none()
     if snap is None:
         raise not_found("版本不存在")
     payload, node_count, edge_count, cover = _validate_graph(snap.graph or GRAPH_EMPTY)
-    now = datetime.now()
-    canvas.graph = payload
-    canvas.node_count = node_count
-    canvas.edge_count = edge_count
-    canvas.version = canvas.version + 1
-    canvas.updated_at = now
+    DangQianShiJian = datetime.now()
+    HuaBu.graph = payload
+    HuaBu.node_count = node_count
+    HuaBu.edge_count = edge_count
+    HuaBu.version = HuaBu.version + 1
+    HuaBu.updated_at = DangQianShiJian
     if cover:
-        canvas.cover_url = cover
-        project.cover_url = cover
-    project.last_edited_at = now
-    project.last_canvas_id = canvas.id
-    project.updated_at = now
-    _add_snapshot(db, canvas, created_by=user.id)
+        HuaBu.cover_url = cover
+        HuaBuXiangMu.cover_url = cover
+    HuaBuXiangMu.last_edited_at = DangQianShiJian
+    HuaBuXiangMu.last_canvas_id = HuaBu.id
+    HuaBuXiangMu.updated_at = DangQianShiJian
+    _add_snapshot(db, HuaBu, created_by=user.id)
     db.commit()
-    db.refresh(canvas)
-    return canvas
+    db.refresh(HuaBu)
+    return HuaBu
 
 
 # ---------------------------------------------------------------- 编辑锁（单画布单编辑器）
@@ -447,55 +451,56 @@ def acquire_lock(db: Session, user: User, project_id: int, canvas_id: int, owner
     owner = (owner or "").strip()
     if not (1 <= len(owner) <= 64):
         raise param_error("owner 不能为空且不超过 64 字符")
-    canvas = get_canvas(db, user, project_id, canvas_id)
-    now = datetime.now()
+    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    DangQianShiJian = datetime.now()
+    # 编辑锁只防“同一画布两个编辑器同时写”；锁过期时间留得短，页面崩了也能自动释放。
     if (
-        canvas.lock_owner
-        and canvas.lock_owner != owner
-        and canvas.lock_expires_at
-        and canvas.lock_expires_at > now
+        HuaBu.lock_owner
+        and HuaBu.lock_owner != owner
+        and HuaBu.lock_expires_at
+        and HuaBu.lock_expires_at > DangQianShiJian
     ):
         raise AppError(
             PRECONDITION_FAILED,
             "此画布已在其他标签页或浏览器中打开，请刷新页面以继续编辑",
             http_status=409,
-            data={"lock_owner": canvas.lock_owner, "lock_expires_at": _iso(canvas.lock_expires_at)},
+            data={"lock_owner": HuaBu.lock_owner, "lock_expires_at": _iso(HuaBu.lock_expires_at)},
         )
-    canvas.lock_owner = owner
-    canvas.lock_expires_at = now + timedelta(seconds=LOCK_TTL_SECONDS)
+    HuaBu.lock_owner = owner
+    HuaBu.lock_expires_at = DangQianShiJian + timedelta(seconds=LOCK_TTL_SECONDS)
     db.commit()
-    db.refresh(canvas)
-    return canvas
+    db.refresh(HuaBu)
+    return HuaBu
 
 
 def release_lock(db: Session, user: User, project_id: int, canvas_id: int, owner: str) -> Canvas:
-    canvas = get_canvas(db, user, project_id, canvas_id)
-    if canvas.lock_owner and canvas.lock_owner != owner:
+    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    if HuaBu.lock_owner and HuaBu.lock_owner != owner:
         raise AppError(
             PRECONDITION_FAILED,
             "编辑锁不属于当前会话",
             http_status=409,
-            data={"lock_owner": canvas.lock_owner},
+            data={"lock_owner": HuaBu.lock_owner},
         )
-    canvas.lock_owner = None
-    canvas.lock_expires_at = None
+    HuaBu.lock_owner = None
+    HuaBu.lock_expires_at = None
     db.commit()
-    db.refresh(canvas)
-    return canvas
+    db.refresh(HuaBu)
+    return HuaBu
 
 
 # ---------------------------------------------------------------- 节点类型 / 生成 / 历史
 
 
 def list_node_types(db: Session) -> list[dict[str, Any]]:
-    rows = list(
+    LieBiao = list(
         db.execute(
             select(CanvasNodeType)
             .where(CanvasNodeType.status == 1)
             .order_by(CanvasNodeType.sort_order, CanvasNodeType.id)
         ).scalars()
     )
-    return [node_type_to_dict(t) for t in rows]
+    return [node_type_to_dict(t) for t in LieBiao]
 
 
 GENERATE_KINDS = {
@@ -522,23 +527,24 @@ def generate(
 ) -> tuple[Task, bool, str]:
     if kind not in GENERATE_KINDS:
         raise param_error("画布生成目前支持 image / video / voice / music / text")
-    canvas = db.execute(
+    HuaBu = db.execute(
         select(Canvas).where(
             Canvas.id == canvas_id, Canvas.user_id == user.id, Canvas.is_deleted == 0
         )
     ).scalar_one_or_none()
-    if canvas is None:
+    if HuaBu is None:
         raise not_found("画布不存在")
     node_id = (node_id or "").strip()
     if not (1 <= len(node_id) <= 64):
         raise param_error("node_id 不能为空且不超过 64 字符")
 
-    merged: dict[str, Any] = dict(params or {})
-    merged["prompt"] = prompt
-    merged["canvas_id"] = canvas.id
-    merged["node_id"] = node_id
+    HeBingTu: dict[str, Any] = dict(params or {})
+    HeBingTu["prompt"] = prompt
+    HeBingTu["canvas_id"] = HuaBu.id
+    HeBingTu["node_id"] = node_id
 
     if kind in ("image", "video"):
+        # 参考图必须是当前用户自己的图片；首帧单独算一张，不能和参考图列表重复，重复会被渠道拒。
         refs = studio.resolve_reference_assets(
             db, user, reference_asset_ids or [], expected_type="image"
         )
@@ -549,30 +555,31 @@ def generate(
             first_frame = studio.resolve_reference_assets(
                 db, user, [first_frame_asset_id], expected_type="image"
             )[0]
-        merged["reference_image_count"] = len(refs) + (1 if first_frame else 0)
+        HeBingTu["reference_image_count"] = len(refs) + (1 if first_frame else 0)
         if refs:
-            merged["reference_assets"] = refs
+            HeBingTu["reference_assets"] = refs
         if first_frame:
-            merged["first_frame"] = first_frame
+            HeBingTu["first_frame"] = first_frame
     elif kind == "voice":
-        merged["output_type"] = "audio"
-        merged.setdefault("prompt_chars", len(prompt))
-        if not merged.get("voice_id"):
-            merged["voice_id"] = "mock-voice"
+        HeBingTu["output_type"] = "audio"
+        HeBingTu.setdefault("prompt_chars", len(prompt))
+        if not HeBingTu.get("voice_id"):
+            HeBingTu["voice_id"] = "mock-voice"
     elif kind == "music":
-        merged["output_type"] = "audio"
+        HeBingTu["output_type"] = "audio"
     else:  # text / llm
-        merged["output_type"] = "text"
-        merged.setdefault("max_tokens", 800)
+        HeBingTu["output_type"] = "text"
+        HeBingTu.setdefault("max_tokens", 800)
 
+    # 画布内生成也走统一任务和积分预扣；前端只需要拿 task_no 轮询，不直接碰模型网关。
     task, created = tasks.create_task(
         db,
         user=user,
         biz_type=GENERATE_KINDS[kind],
         model_key=model_key,
-        params=merged,
+        params=HeBingTu,
         project_type="canvas",
-        project_id=canvas.id,
+        project_id=HuaBu.id,
     )
     return task, created, node_id
 
@@ -586,28 +593,28 @@ def history(
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
-    canvas = db.execute(
+    HuaBu = db.execute(
         select(Canvas).where(
             Canvas.id == canvas_id, Canvas.user_id == user.id, Canvas.is_deleted == 0
         )
     ).scalar_one_or_none()
-    if canvas is None:
+    if HuaBu is None:
         raise not_found("画布不存在")
-    stmt = select(Task).where(
+    YuJu = select(Task).where(
         Task.user_id == user.id,
         Task.project_type == "canvas",
-        Task.project_id == canvas.id,
+        Task.project_id == HuaBu.id,
         Task.deleted_at.is_(None),
     )
     if biz_type:
-        stmt = stmt.where(Task.biz_type == biz_type)
-    rows = list(
+        YuJu = YuJu.where(Task.biz_type == biz_type)
+    LieBiao = list(
         db.execute(
-            stmt.order_by(Task.id.desc()).offset((page - 1) * page_size).limit(page_size)
+            YuJu.order_by(Task.id.desc()).offset((page - 1) * page_size).limit(page_size)
         ).scalars()
     )
     items = []
-    for t in rows:
+    for t in LieBiao:
         item = tasks.task_to_dict(t)
         item["node_id"] = (t.params or {}).get("node_id")
         item["prompt"] = (t.params or {}).get("prompt")
@@ -627,15 +634,15 @@ def list_assets(
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
-    stmt = select(Asset).where(Asset.user_id == user.id, Asset.is_deleted == 0)
+    YuJu = select(Asset).where(Asset.user_id == user.id, Asset.is_deleted == 0)
     if asset_type:
-        stmt = stmt.where(Asset.asset_type == asset_type)
+        YuJu = YuJu.where(Asset.asset_type == asset_type)
     if keyword:
-        stmt = stmt.where(Asset.name.like(f"%{keyword.strip()}%"))
+        YuJu = YuJu.where(Asset.name.like(f"%{keyword.strip()}%"))
     if unfiled:
-        stmt = stmt.where(Asset.folder_id.is_(None))
+        YuJu = YuJu.where(Asset.folder_id.is_(None))
     elif folder_id is not None:
-        stmt = stmt.where(Asset.folder_id == folder_id)
+        YuJu = YuJu.where(Asset.folder_id == folder_id)
     if tag:
         tag_row = db.execute(
             select(AssetTag).where(AssetTag.user_id == user.id, AssetTag.name == tag)
@@ -647,10 +654,10 @@ def list_assets(
                 select(AssetTagRelation.asset_id).where(AssetTagRelation.tag_id == tag_row.id)
             ).scalars()
         )
-        stmt = stmt.where(Asset.id.in_(asset_ids or [-1]))
-    rows = list(
+        YuJu = YuJu.where(Asset.id.in_(asset_ids or [-1]))
+    LieBiao = list(
         db.execute(
-            stmt.order_by(Asset.id.desc()).offset((page - 1) * page_size).limit(page_size)
+            YuJu.order_by(Asset.id.desc()).offset((page - 1) * page_size).limit(page_size)
         ).scalars()
     )
     return {
@@ -669,7 +676,7 @@ def list_assets(
                 "tags": a.tags or [],
                 "created_at": _iso(a.created_at),
             }
-            for a in rows
+            for a in LieBiao
         ],
         "page": page,
         "page_size": page_size,
@@ -690,12 +697,12 @@ def folder_to_dict(f: AssetFolder) -> dict[str, Any]:
 
 
 def list_folders(db: Session, user: User) -> list[dict[str, Any]]:
-    rows = db.execute(
+    LieBiao = db.execute(
         select(AssetFolder)
         .where(AssetFolder.user_id == user.id)
         .order_by(AssetFolder.level, AssetFolder.id)
     ).scalars()
-    return [folder_to_dict(f) for f in rows]
+    return [folder_to_dict(f) for f in LieBiao]
 
 
 def create_folder(
@@ -718,7 +725,7 @@ def create_folder(
         if level > 3:
             raise param_error("资产文件夹最多 3 级")
         path = parent.path.rstrip("/") + "/" + name
-    folder = AssetFolder(
+    WenJianJia = AssetFolder(
         space_id=0,
         user_id=user.id,
         parent_id=parent_id,
@@ -727,38 +734,38 @@ def create_folder(
         path=path,
         created_at=datetime.now(),
     )
-    db.add(folder)
+    db.add(WenJianJia)
     db.commit()
-    db.refresh(folder)
-    return folder
+    db.refresh(WenJianJia)
+    return WenJianJia
 
 
 def delete_folder(db: Session, user: User, folder_id: int) -> None:
-    folder = db.execute(
+    WenJianJia = db.execute(
         select(AssetFolder).where(
             AssetFolder.id == folder_id, AssetFolder.user_id == user.id
         )
     ).scalar_one_or_none()
-    if folder is None:
+    if WenJianJia is None:
         raise not_found("文件夹不存在")
     has_child = db.execute(
-        select(func.count()).select_from(AssetFolder).where(AssetFolder.parent_id == folder.id)
+        select(func.count()).select_from(AssetFolder).where(AssetFolder.parent_id == WenJianJia.id)
     ).scalar_one()
     if has_child:
         raise param_error("请先删除子文件夹")
-    for asset in db.execute(
-        select(Asset).where(Asset.user_id == user.id, Asset.folder_id == folder.id)
+    for ZiChan in db.execute(
+        select(Asset).where(Asset.user_id == user.id, Asset.folder_id == WenJianJia.id)
     ).scalars():
-        asset.folder_id = None
-    db.delete(folder)
+        ZiChan.folder_id = None
+    db.delete(WenJianJia)
     db.commit()
 
 
 def list_tags(db: Session, user: User) -> list[dict[str, Any]]:
-    rows = db.execute(
+    LieBiao = db.execute(
         select(AssetTag).where(AssetTag.user_id == user.id).order_by(AssetTag.id)
     ).scalars()
-    return [{"id": t.id, "name": t.name} for t in rows]
+    return [{"id": t.id, "name": t.name} for t in LieBiao]
 
 
 def create_tag(db: Session, user: User, name: str) -> dict[str, Any]:
@@ -808,13 +815,13 @@ def _ensure_tags(db: Session, user: User, names: list[str]) -> list[AssetTag]:
     return tags
 
 
-def _set_tags(db: Session, user: User, asset: Asset, names: list[str]) -> None:
+def _set_tags(db: Session, user: User, ZiChan: Asset, names: list[str]) -> None:
     tags = _ensure_tags(db, user, names)
-    db.query(AssetTagRelation).filter(AssetTagRelation.asset_id == asset.id).delete()
+    db.query(AssetTagRelation).filter(AssetTagRelation.asset_id == ZiChan.id).delete()
     for tag in tags:
-        db.add(AssetTagRelation(asset_id=asset.id, tag_id=tag.id))
-    asset.tags = [t.name for t in tags]
-    asset.updated_at = datetime.now()
+        db.add(AssetTagRelation(asset_id=ZiChan.id, tag_id=tag.id))
+    ZiChan.tags = [t.name for t in tags]
+    ZiChan.updated_at = datetime.now()
 
 
 def update_asset(
@@ -827,31 +834,31 @@ def update_asset(
     folder_set: bool = False,
     tags: list[str] | None = None,
 ) -> Asset:
-    asset = db.execute(
+    ZiChan = db.execute(
         select(Asset).where(
             Asset.id == asset_id, Asset.user_id == user.id, Asset.is_deleted == 0
         )
     ).scalar_one_or_none()
-    if asset is None:
+    if ZiChan is None:
         raise not_found("素材不存在")
     if name is not None:
-        asset.name = (name or "").strip()[:128]
+        ZiChan.name = (name or "").strip()[:128]
     if folder_set:
         if folder_id is not None:
-            folder = db.execute(
+            WenJianJia = db.execute(
                 select(AssetFolder).where(
                     AssetFolder.id == folder_id, AssetFolder.user_id == user.id
                 )
             ).scalar_one_or_none()
-            if folder is None:
+            if WenJianJia is None:
                 raise not_found("文件夹不存在")
-        asset.folder_id = folder_id
+        ZiChan.folder_id = folder_id
     if tags is not None:
-        _set_tags(db, user, asset, tags)
-    asset.updated_at = datetime.now()
+        _set_tags(db, user, ZiChan, tags)
+    ZiChan.updated_at = datetime.now()
     db.commit()
-    db.refresh(asset)
-    return asset
+    db.refresh(ZiChan)
+    return ZiChan
 
 
 def batch_save(
@@ -866,7 +873,7 @@ def batch_save(
         raise param_error("请选择要归档的素材")
     saved = []
     for asset_id in asset_ids[:100]:
-        asset = update_asset(
+        ZiChan = update_asset(
             db,
             user,
             asset_id,
@@ -876,10 +883,10 @@ def batch_save(
         )
         saved.append(
             {
-                "id": asset.id,
-                "name": asset.name,
-                "folder_id": asset.folder_id,
-                "tags": asset.tags or [],
+                "id": ZiChan.id,
+                "name": ZiChan.name,
+                "folder_id": ZiChan.folder_id,
+                "tags": ZiChan.tags or [],
             }
         )
     return saved
