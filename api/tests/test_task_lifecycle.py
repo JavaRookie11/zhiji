@@ -1,4 +1,4 @@
-"""任务生命周期与并发边界：超时退款、幂等并发。"""
+"""任务生命周期与并发边界：超时退款、幂等并发、重复回调、并发下单。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import threading
 from sqlalchemy import func, select
 
 from app.core.db import session_scope
-from app.models.entities import Task, User
+from app.core.errors import PENDING_ORDER_EXISTS, AppError
+from app.models.entities import Order, Task, User
+from app.modules.billing import service as billing
 from app.modules.credits import service as credits
 from app.modules.gateway.base import ProviderResult
 from app.modules.tasks import service as tasks
@@ -133,3 +135,62 @@ def test_create_task_same_idempotency_key_concurrent(client, monkeypatch):
             .where(Task.user_id == uid, Task.idempotency_key == f"race-{uid}")
         ).scalar_one()
     assert count == 1
+
+
+def test_duplicate_notify_insert_conflict_returns_duplicate(client, monkeypatch):
+    user = _registered(client, points=0)
+
+    order = client.post(
+        "/api/v1/orders/credit-pack", json={"points": 100}, headers=user["headers"]
+    ).json()["data"]
+    first = client.post(f"/api/v1/pay/mock/{order['order_no']}/paid")
+    assert first.json()["data"]["paid"] is True
+    assert _balance(client, user)["available_points"] == 100
+
+    payload = {
+        "out_trade_no": order["order_no"],
+        "transaction_id": f"MOCKTXN{order['order_no']}",
+        "amount_fen": order["amount_fen"],
+        "mock_sign": f"mock-sign-{order['order_no']}",
+    }
+    # 模拟并发回调：存在性检查被绕过，插入通知时撞唯一索引
+    monkeypatch.setattr(billing, "_notification_exists", lambda *a, **k: False)
+    with session_scope() as db:
+        res = billing.handle_notify(db, channel="wechat", headers={}, payload=payload)
+
+    assert res == {"duplicate": True, "order_no": order["order_no"]}
+    assert _balance(client, user)["available_points"] == 100
+
+
+def test_create_order_concurrent_only_one_pending(client):
+    user = _registered(client, points=0)
+    uid = user["user_id"]
+    barrier = threading.Barrier(2)
+    outcomes: list[tuple[str, object]] = []
+
+    def worker() -> None:
+        try:
+            with session_scope() as db:
+                u = db.get(User, uid)
+                barrier.wait(timeout=10)
+                order = billing.create_order(db, user=u, points=100)
+                outcomes.append(("ok", order.id))
+        except AppError as exc:
+            outcomes.append(("err", exc.code))
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert sorted(kind for kind, _ in outcomes) == ["err", "ok"]
+    err_code = next(value for kind, value in outcomes if kind == "err")
+    assert err_code == PENDING_ORDER_EXISTS
+    with session_scope() as db:
+        pending = db.execute(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.user_id == uid, Order.status == "pending")
+        ).scalar_one()
+    assert pending == 1

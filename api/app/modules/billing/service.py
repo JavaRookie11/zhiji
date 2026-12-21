@@ -110,7 +110,12 @@ def cancel_subscription(db: Session, user_id: int) -> Subscription:
 
 
 def pending_orders(
-    db: Session, user_id: int, *, plan_code: str | None = None, package_type: str | None = None
+    db: Session,
+    user_id: int,
+    *,
+    plan_code: str | None = None,
+    package_type: str | None = None,
+    lock: bool = False,
 ) -> list[Order]:
     DangQianShiJian = datetime.now()
     YuJu = select(Order).where(
@@ -122,7 +127,11 @@ def pending_orders(
         YuJu = YuJu.where(Order.product_code == plan_code)
     if package_type:
         YuJu = YuJu.where(Order.order_type == package_type)
-    return list(db.execute(YuJu.order_by(Order.id.desc())).scalars())
+    YuJu = YuJu.order_by(Order.id.desc())
+    if lock:
+        # 加锁读走最新已提交数据，避免 REPEATABLE READ 下拿到旧快照漏掉并发刚创建的订单
+        YuJu = YuJu.with_for_update()
+    return list(db.execute(YuJu).scalars())
 
 
 def create_order(
@@ -135,6 +144,9 @@ def create_order(
 ) -> Order:
     """订阅和积分包共用一套下单逻辑；区别只在商品快照和后续发货方式。"""
     DangQianShiJian = datetime.now()
+
+    # 同一用户的下单请求串行化：否则两个并发请求都可能通过「没有待支付订单」检查，生成两笔 pending 订单。
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
 
     if points is not None:
         if points <= 0:
@@ -169,7 +181,7 @@ def create_order(
         )
 
     # 待支付订单只能有一笔：否则用户连点两次会生成两个二维码，回调时容易重复发货。
-    WeiFuKuanDingDan = pending_orders(db, user.id)
+    WeiFuKuanDingDan = pending_orders(db, user.id, lock=True)
     if WeiFuKuanDingDan:
         raise AppError(
             PENDING_ORDER_EXISTS,
@@ -362,7 +374,12 @@ def handle_notify(
             created_at=DangQianShiJian,
         )
     )
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # 并发回调都越过了上面的存在性检查，唯一索引在这里拦住后到的那个，按重复回调返回。
+        db.rollback()
+        return {"duplicate": True, "order_no": ZhiFuTongZhi.order_no}
 
     DingDan = db.execute(
         select(Order).where(Order.order_no == ZhiFuTongZhi.order_no).with_for_update()
