@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -38,6 +39,30 @@ TERMINAL = {"succeeded", "failed", "canceled", "timeout"}
 
 def _event(db: Session, RenWuId: int, ShiJian: str, XiangQing: dict[str, Any] | None = None) -> None:
     db.add(TaskEvent(task_id=RenWuId, event=ShiJian, detail=XiangQing, created_at=datetime.now()))
+
+
+def _dispatch_project_hooks(
+    db: Session,
+    RenWu: Task,
+    *,
+    ChengGong: bool,
+    SuCaiLieBiao: list[dict[str, Any]] | None = None,
+) -> None:
+    """把任务终态回调给所属业务（一键成片 / 转绘），成功回写版本、失败回写分镜状态。"""
+    if RenWu.project_type == "drama":
+        from app.modules.drama import service as drama_service
+
+        if ChengGong:
+            drama_service.on_task_succeeded(db, RenWu, SuCaiLieBiao or [])
+        else:
+            drama_service.on_task_failed(db, RenWu)
+    elif RenWu.project_type == "redraw":
+        from app.modules.redraw import service as redraw_service
+
+        if ChengGong:
+            redraw_service.on_task_succeeded(db, RenWu, SuCaiLieBiao or [])
+        else:
+            redraw_service.on_task_failed(db, RenWu)
 
 
 def estimate(db: Session, model_key: str, params: dict[str, Any]):
@@ -67,10 +92,11 @@ def create_task(
     timeout_minutes: int | None = None,
 ) -> tuple[Task, bool]:
     """返回 (task, created)。同一个 idempotency_key 重复提交时，原样返回第一次的任务。"""
+    YongHuId = user.id
     if idempotency_key:
         YiYouRenWu = db.execute(
             select(Task).where(
-                Task.user_id == user.id, Task.idempotency_key == idempotency_key
+                Task.user_id == YongHuId, Task.idempotency_key == idempotency_key
             )
         ).scalar_one_or_none()
         if YiYouRenWu is not None:
@@ -90,7 +116,7 @@ def create_task(
         select(func.count())
         .select_from(Task)
         .where(
-            Task.user_id == user.id,
+            Task.user_id == YongHuId,
             Task.biz_type == biz_type,
             Task.status.in_(["pending", "running"]),
         )
@@ -110,7 +136,7 @@ def create_task(
     RenWu = Task(
         task_no=gen_task_no(),
         space_id=0,
-        user_id=user.id,
+        user_id=YongHuId,
         biz_type=biz_type,
         project_type=project_type,
         project_id=project_id,
@@ -124,12 +150,25 @@ def create_task(
         updated_at=DangQianShiJian,
     )
     db.add(RenWu)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # 同一幂等键并发提交：唯一索引兜底，输的那个回滚后把赢家创建的任务读出来返回。
+        db.rollback()
+        if idempotency_key:
+            YiYouRenWu = db.execute(
+                select(Task).where(
+                    Task.user_id == YongHuId, Task.idempotency_key == idempotency_key
+                )
+            ).scalar_one_or_none()
+            if YiYouRenWu is not None:
+                return YiYouRenWu, False
+        raise
 
     # 先冻结积分，余额不够就直接拒绝，不把请求发给供应商；冻结记录要跟着任务走，后面结算/退回都靠它。
     DongJieJiLu = credits.freeze(
         db,
-        user.id,
+        YongHuId,
         RenWu.id,
         JiFenMingXi.points,
         expires_at=DangQianShiJian + timedelta(minutes=timeout_minutes),
@@ -202,14 +241,7 @@ def _fail_task(db: Session, RenWu: Task, CuoWuMa: int | str, CuoWuXinXi: str) ->
         project_type=RenWu.project_type,
         project_id=RenWu.project_id,
     )
-    if RenWu.project_type == "drama":
-        from app.modules.drama import service as drama_service
-
-        drama_service.on_task_failed(db, RenWu)
-    elif RenWu.project_type == "redraw":
-        from app.modules.redraw import service as redraw_service
-
-        redraw_service.on_task_failed(db, RenWu)
+    _dispatch_project_hooks(db, RenWu, ChengGong=False)
     _event(db, RenWu.id, "refunded", {"error_code": str(CuoWuMa), "message": CuoWuXinXi})
     db.commit()
 
@@ -260,14 +292,7 @@ def _succeed_task(db: Session, RenWu: Task, WangGuanJieGuo) -> None:
     RenWu.result = {"assets": SuCaiLieBiao}
     RenWu.finished_at = DangQianShiJian
     RenWu.updated_at = DangQianShiJian
-    if RenWu.project_type == "drama":
-        from app.modules.drama import service as drama_service
-
-        drama_service.on_task_succeeded(db, RenWu, SuCaiLieBiao)
-    elif RenWu.project_type == "redraw":
-        from app.modules.redraw import service as redraw_service
-
-        redraw_service.on_task_succeeded(db, RenWu, SuCaiLieBiao)
+    _dispatch_project_hooks(db, RenWu, ChengGong=True, SuCaiLieBiao=SuCaiLieBiao)
     _event(
         db,
         RenWu.id,
@@ -285,7 +310,7 @@ def poll_once(db: Session, task_id: int) -> Task:
     )
     if RenWu is None:
         raise AppError(TASK_NOT_FOUND, "任务不存在", http_status=404)
-    if RenWu.status in TERMINAL or RenWu.status == "canceled":
+    if RenWu.status in TERMINAL:
         return RenWu
 
     if RenWu.provider_task_id is None:
@@ -293,7 +318,23 @@ def poll_once(db: Session, task_id: int) -> Task:
         _fail_task(db, RenWu, 50001, "任务未成功提交")
         return RenWu
 
-    WangGuanJieGuo = gateway.poll(_provider_key(db, RenWu), RenWu.provider_task_id)
+    # 轮询渠道是外部网络调用，先把任务行锁放掉：供应商慢的时候不能让取消/结算干等。
+    GongYingShangJian = _provider_key(db, RenWu)
+    GongYingRenWuHao = RenWu.provider_task_id
+    db.commit()
+
+    WangGuanJieGuo = gateway.poll(GongYingShangJian, GongYingRenWuHao)
+
+    # 轮询期间任务可能已经被别的请求取消或结算，重新加锁后再看一次状态。
+    RenWu = (
+        db.execute(select(Task).where(Task.id == task_id).with_for_update())
+        .scalar_one_or_none()
+    )
+    if RenWu is None:
+        raise AppError(TASK_NOT_FOUND, "任务不存在", http_status=404)
+    if RenWu.status in TERMINAL:
+        return RenWu
+
     if WangGuanJieGuo.status == "running":
         RenWu.updated_at = datetime.now()
         db.commit()
@@ -306,6 +347,31 @@ def poll_once(db: Session, task_id: int) -> Task:
     CuoWuXinXi = WangGuanJieGuo.error_msg or "供应商返回失败"
     _fail_task(db, RenWu, CuoWuMa, CuoWuXinXi)
     return RenWu
+
+
+def _timeout_task(db: Session, RenWu: Task) -> None:
+    """超时收尾：先尽量取消渠道侧任务，再置终态、退积分、通知所属业务。"""
+    if RenWu.provider_task_id:
+        try:
+            gateway.cancel(_provider_key(db, RenWu), RenWu.provider_task_id)
+        except Exception:  # noqa: BLE001 渠道取消失败不影响本地退款
+            pass
+    DangQianShiJian = datetime.now()
+    RenWu.status = "timeout"
+    RenWu.error_code = "TASK_TIMEOUT"
+    RenWu.error_msg = "任务超时"
+    RenWu.finished_at = DangQianShiJian
+    RenWu.updated_at = DangQianShiJian
+    credits.release(
+        db,
+        RenWu.id,
+        reason="任务超时，积分已退回",
+        project_type=RenWu.project_type,
+        project_id=RenWu.project_id,
+    )
+    _dispatch_project_hooks(db, RenWu, ChengGong=False)
+    _event(db, RenWu.id, "refunded", {"reason": "timeout"})
+    db.commit()
 
 
 def run_to_completion(
@@ -324,16 +390,15 @@ def run_to_completion(
             return {"task_no": RenWuHao, "status": RenWuZhuangTai}
         if time.time() > JieZhiShiJian:
             with session_scope() as db:
-                RenWu = db.get(Task, task_id)
-                if RenWu and RenWu.status not in TERMINAL:
-                    gateway.cancel(_provider_key(db, RenWu), RenWu.provider_task_id or "")
-                    RenWu.status = "timeout"
-                    RenWu.error_code = "TASK_TIMEOUT"
-                    RenWu.error_msg = "任务超时"
-                    RenWu.finished_at = datetime.now()
-                    credits.release(db, RenWu.id, reason="任务超时，积分已退回")
-                    _event(db, RenWu.id, "refunded", {"reason": "timeout"})
-            return {"task_no": RenWuHao, "status": "timeout"}
+                RenWu = (
+                    db.execute(select(Task).where(Task.id == task_id).with_for_update())
+                    .scalar_one_or_none()
+                )
+                if RenWu is None:
+                    return {"task_no": RenWuHao, "status": "missing"}
+                if RenWu.status not in TERMINAL:
+                    _timeout_task(db, RenWu)
+                return {"task_no": RenWuHao, "status": RenWu.status}
         time.sleep(interval)
 
 
