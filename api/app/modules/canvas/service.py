@@ -282,6 +282,22 @@ def get_canvas(db: Session, user: User, project_id: int, canvas_id: int) -> Canv
     return HuaBu
 
 
+def _lock_canvas(db: Session, project_id: int, canvas_id: int) -> Canvas:
+    """按 id 加行锁读画布。写版本 / 抢编辑锁前用，避免并发请求都拿旧快照通过检查。"""
+    HuaBu = db.execute(
+        select(Canvas)
+        .where(
+            Canvas.id == canvas_id,
+            Canvas.project_id == project_id,
+            Canvas.is_deleted == 0,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if HuaBu is None:
+        raise not_found("画布不存在")
+    return HuaBu
+
+
 def _validate_graph(graph: Any) -> tuple[dict[str, Any], int, int, str | None]:
     if not isinstance(graph, dict):
         raise param_error("graph 必须是对象")
@@ -332,7 +348,7 @@ def save_canvas(
     snapshot: bool = False,
 ) -> Canvas:
     HuaBuXiangMu = get_project(db, user, project_id)
-    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    HuaBu = _lock_canvas(db, project_id, canvas_id)
     if int(version) != HuaBu.version:
         # 乐观锁：前端拿的是旧版本就说明别处已经改过，宁可让它刷新合并，也不能后写覆盖先写。
         raise AppError(
@@ -417,7 +433,7 @@ def list_versions(db: Session, user: User, project_id: int, canvas_id: int) -> l
 
 def restore_version(db: Session, user: User, project_id: int, canvas_id: int, version_id: int) -> Canvas:
     HuaBuXiangMu = get_project(db, user, project_id)
-    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    HuaBu = _lock_canvas(db, project_id, canvas_id)
     snap = db.execute(
         select(CanvasVersion).where(
             CanvasVersion.id == version_id, CanvasVersion.canvas_id == HuaBu.id
@@ -451,7 +467,8 @@ def acquire_lock(db: Session, user: User, project_id: int, canvas_id: int, owner
     owner = (owner or "").strip()
     if not (1 <= len(owner) <= 64):
         raise param_error("owner 不能为空且不超过 64 字符")
-    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    get_project(db, user, project_id)
+    HuaBu = _lock_canvas(db, project_id, canvas_id)
     DangQianShiJian = datetime.now()
     # 编辑锁只防“同一画布两个编辑器同时写”；锁过期时间留得短，页面崩了也能自动释放。
     if (
@@ -474,7 +491,8 @@ def acquire_lock(db: Session, user: User, project_id: int, canvas_id: int, owner
 
 
 def release_lock(db: Session, user: User, project_id: int, canvas_id: int, owner: str) -> Canvas:
-    HuaBu = get_canvas(db, user, project_id, canvas_id)
+    get_project(db, user, project_id)
+    HuaBu = _lock_canvas(db, project_id, canvas_id)
     if HuaBu.lock_owner and HuaBu.lock_owner != owner:
         raise AppError(
             PRECONDITION_FAILED,
